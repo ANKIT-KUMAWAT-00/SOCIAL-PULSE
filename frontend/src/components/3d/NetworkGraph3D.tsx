@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useRef, useMemo } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import React, { useState, useRef, useMemo, useEffect } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 import { NetworkNode, NetworkEdge, Community } from "@/types";
+import { SceneShell } from "./SceneShell";
 import { Search, Eye, EyeOff, RotateCcw } from "lucide-react";
 
 interface NetworkGraph3DProps {
@@ -16,7 +17,14 @@ interface NetworkGraph3DProps {
   initialCommunityFilter?: number | null;
 }
 
-function GraphScene({
+// Module-level scratch objects to ensure ZERO allocations in useFrame
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+const _vecA = new THREE.Vector3();
+const _vecB = new THREE.Vector3();
+const _vecCam = new THREE.Vector3();
+
+function GraphWorld({
   nodes,
   edges,
   selectedCommunity,
@@ -35,89 +43,229 @@ function GraphScene({
   selectedNode: NetworkNode | null;
   setSelectedNode: (node: NetworkNode | null) => void;
 }) {
+  const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null!);
-  const pulsesRef = useRef<THREE.Points>(null!);
-  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const instancedNodesRef = useRef<THREE.InstancedMesh>(null!);
+  const pulsesPointsRef = useRef<THREE.Points>(null!);
 
-  const { linePositions, lineColors, activeEdges, pulsePositions, pulseColors } = useMemo(() => {
+  const targetCamPos = useRef<THREE.Vector3 | null>(null);
+  const targetControlTarget = useRef<THREE.Vector3 | null>(null);
+
+  // Quick lookup maps
+  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const nodeIndexMap = useMemo(() => new Map(nodes.map((n, i) => [n.id, i])), [nodes]);
+
+  // Adjacency graph for hover neighbour highlighting
+  const adjacency = useMemo(() => {
+    const adj = new Map<string, Set<string>>();
+    nodes.forEach((n) => adj.set(n.id, new Set()));
+    edges.forEach((e) => {
+      adj.get(e.source)?.add(e.target);
+      adj.get(e.target)?.add(e.source);
+    });
+    return adj;
+  }, [nodes, edges]);
+
+  // Top N nodes by PageRank for clean, non-cluttered distance-faded labels
+  const topPageRankNodes = useMemo(() => {
+    return [...nodes]
+      .sort((a, b) => (b.pagerank || 0) - (a.pagerank || 0))
+      .slice(0, 10);
+  }, [nodes]);
+
+  // Curved edges & pulse geometries
+  const { edgePositions, edgeColors, pulseCurves, pulsePositions, pulseColors } = useMemo(() => {
     const coords: number[] = [];
     const cols: number[] = [];
-    const visibleEdges: { src: NetworkNode; tgt: NetworkNode; color: THREE.Color; speed: number; offset: number }[] = [];
+    const pulses: { curve: THREE.CatmullRomCurve3; speed: number; offset: number; color: THREE.Color }[] = [];
 
     edges.forEach((e, idx) => {
       const src = nodeMap.get(e.source);
       const tgt = nodeMap.get(e.target);
       if (!src || !tgt) return;
 
-      const isSrcMatch = selectedCommunity === null || src.community_id === selectedCommunity;
-      const isTgtMatch = selectedCommunity === null || tgt.community_id === selectedCommunity;
-      const isVisible = isSrcMatch && isTgtMatch;
+      const p1 = new THREE.Vector3(src.x * 0.45, src.y * 0.45, src.z * 0.45);
+      const p2 = new THREE.Vector3(tgt.x * 0.45, tgt.y * 0.45, tgt.z * 0.45);
 
-      coords.push(src.x, src.y, src.z);
-      coords.push(tgt.x, tgt.y, tgt.z);
+      // Arc midpoint
+      const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+      const dist = p1.distanceTo(p2);
+      mid.addScalar(dist * 0.08); // Slight organic curve
 
-      const baseCol = new THREE.Color(src.color);
-      const alpha = isVisible ? 0.38 : 0.04;
-      cols.push(baseCol.r * alpha, baseCol.g * alpha, baseCol.b * alpha);
-      cols.push(baseCol.r * alpha, baseCol.g * alpha, baseCol.b * alpha);
+      const curve = new THREE.CatmullRomCurve3([p1, mid, p2]);
+      const pts = curve.getPoints(8);
 
-      if (isVisible && visibleEdges.length < 90 && idx % 2 === 0) {
-        visibleEdges.push({
-          src,
-          tgt,
-          color: baseCol,
-          speed: 0.3 + (idx % 7) * 0.06,
-          offset: (idx % 13) / 13,
+      const c1 = new THREE.Color(src.color);
+      const c2 = new THREE.Color(tgt.color);
+
+      for (let i = 0; i < pts.length - 1; i++) {
+        coords.push(pts[i].x, pts[i].y, pts[i].z);
+        coords.push(pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
+
+        const t = i / pts.length;
+        const rc = c1.r * (1 - t) + c2.r * t;
+        const gc = c1.g * (1 - t) + c2.g * t;
+        const bc = c1.b * (1 - t) + c2.b * t;
+        cols.push(rc, gc, bc);
+        cols.push(rc, gc, bc);
+      }
+
+      if (pulses.length < 50 && (idx % 2 === 0)) {
+        pulses.push({
+          curve,
+          speed: 0.2 + (idx % 5) * 0.05,
+          offset: (idx % 11) / 11,
+          color: src.community_id === tgt.community_id ? c1 : new THREE.Color("#E8EEF6"),
         });
       }
     });
 
-    const pPos = new Float32Array(visibleEdges.length * 3);
-    const pCol = new Float32Array(visibleEdges.length * 3);
-    visibleEdges.forEach((ve, i) => {
-      pPos[i * 3] = ve.src.x;
-      pPos[i * 3 + 1] = ve.src.y;
-      pPos[i * 3 + 2] = ve.src.z;
-      pCol[i * 3] = ve.color.r;
-      pCol[i * 3 + 1] = ve.color.g;
-      pCol[i * 3 + 2] = ve.color.b;
+    const pPos = new Float32Array(pulses.length * 3);
+    const pCol = new Float32Array(pulses.length * 3);
+    pulses.forEach((pulse, i) => {
+      const p = pulse.curve.getPoint(pulse.offset);
+      pPos[i * 3] = p.x;
+      pPos[i * 3 + 1] = p.y;
+      pPos[i * 3 + 2] = p.z;
+      pCol[i * 3] = pulse.color.r;
+      pCol[i * 3 + 1] = pulse.color.g;
+      pCol[i * 3 + 2] = pulse.color.b;
     });
 
     return {
-      linePositions: new Float32Array(coords),
-      lineColors: new Float32Array(cols),
-      activeEdges: visibleEdges,
+      edgePositions: new Float32Array(coords),
+      edgeColors: new Float32Array(cols),
+      pulseCurves: pulses,
       pulsePositions: pPos,
       pulseColors: pCol,
     };
-  }, [edges, nodeMap, selectedCommunity]);
+  }, [nodes, edges, nodeMap]);
 
-  const targetVec = useMemo(() => new THREE.Vector3(), []);
+  // Translucent community volumes
+  const communityHulls = useMemo(() => {
+    const groups = new Map<number, { count: number; center: THREE.Vector3; color: string; maxDist: number }>();
+    nodes.forEach((n) => {
+      if (!groups.has(n.community_id)) {
+        groups.set(n.community_id, {
+          count: 0,
+          center: new THREE.Vector3(),
+          color: n.color,
+          maxDist: 0,
+        });
+      }
+      const g = groups.get(n.community_id)!;
+      g.count++;
+      g.center.add(new THREE.Vector3(n.x * 0.45, n.y * 0.45, n.z * 0.45));
+    });
 
-  useFrame((state) => {
+    const result: { id: number; center: THREE.Vector3; radius: number; color: string }[] = [];
+    groups.forEach((g, cid) => {
+      if (g.count >= 3) {
+        g.center.divideScalar(g.count);
+        let maxD = 2.0;
+        nodes
+          .filter((n) => n.community_id === cid)
+          .forEach((n) => {
+            const d = g.center.distanceTo(new THREE.Vector3(n.x * 0.45, n.y * 0.45, n.z * 0.45));
+            if (d > maxD) maxD = d;
+          });
+        result.push({
+          id: cid,
+          center: g.center,
+          radius: Math.max(3.0, maxD * 1.15),
+          color: g.color,
+        });
+      }
+    });
+    return result;
+  }, [nodes]);
+
+  // Initialize and update instanced nodes matrices and colors
+  useEffect(() => {
+    if (!instancedNodesRef.current) return;
+    const mesh = instancedNodesRef.current;
+
+    const hoveredNeighbors = hoveredNodeId ? adjacency.get(hoveredNodeId) : null;
+
+    nodes.forEach((node, i) => {
+      // Position
+      _dummy.position.set(node.x * 0.45, node.y * 0.45, node.z * 0.45);
+
+      // Scale sized by PageRank
+      const pr = node.pagerank || 0.01;
+      const baseScale = 0.28 + Math.min(pr * 16, 1.4);
+      _dummy.scale.set(baseScale, baseScale, baseScale);
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(i, _dummy.matrix);
+
+      // Color with hover neighbour logic
+      _color.set(node.color);
+
+      const isFilteredOut = selectedCommunity !== null && node.community_id !== selectedCommunity;
+      const isSearchMatch =
+        !searchQuery ||
+        node.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        node.id.toLowerCase().includes(searchQuery.toLowerCase());
+
+      if (isFilteredOut || !isSearchMatch) {
+        _color.multiplyScalar(0.08);
+      } else if (hoveredNodeId) {
+        const isSelf = node.id === hoveredNodeId;
+        const isNeighbor = hoveredNeighbors?.has(node.id);
+        if (!isSelf && !isNeighbor) {
+          _color.multiplyScalar(0.18);
+        } else if (isSelf) {
+          _color.addScalar(0.2);
+        }
+      }
+
+      mesh.setColorAt(i, _color);
+    });
+
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [nodes, selectedCommunity, searchQuery, hoveredNodeId, adjacency]);
+
+  // Click flies camera to node with damping
+  const handleNodeClick = (e: any) => {
+    e.stopPropagation();
+    const instanceId = e.instanceId;
+    if (instanceId !== undefined && instanceId < nodes.length) {
+      const node = nodes[instanceId];
+      setSelectedNode(node);
+
+      const nodePos = new THREE.Vector3(node.x * 0.45, node.y * 0.45, node.z * 0.45);
+      targetControlTarget.current = nodePos;
+      targetCamPos.current = nodePos.clone().add(new THREE.Vector3(0, 2, 8));
+    }
+  };
+
+  useFrame((state, delta) => {
     const t = state.clock.getElapsedTime();
 
-    // Smoothly focus camera target on selected node (or reset to origin)
-    if (controlsRef.current) {
-      if (selectedNode) {
-        targetVec.set(selectedNode.x, selectedNode.y, selectedNode.z);
-      } else {
-        targetVec.set(0, 0, 0);
+    // Damped camera fly-to
+    if (targetCamPos.current && targetControlTarget.current && controlsRef.current) {
+      camera.position.lerp(targetCamPos.current, 0.06);
+      controlsRef.current.target.lerp(targetControlTarget.current, 0.06);
+
+      if (camera.position.distanceTo(targetCamPos.current) < 0.1) {
+        targetCamPos.current = null;
+        targetControlTarget.current = null;
       }
-      controlsRef.current.target.lerp(targetVec, 0.08);
-      controlsRef.current.update();
     }
 
-    // Animate particles flowing along active edges
-    if (pulsesRef.current && activeEdges.length > 0) {
-      const attr = pulsesRef.current.geometry.attributes.position as THREE.BufferAttribute;
+    // Animate edge data pulses without allocations
+    if (pulsesPointsRef.current) {
+      const attr = pulsesPointsRef.current.geometry.attributes.position as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
-      for (let i = 0; i < activeEdges.length; i++) {
-        const edge = activeEdges[i];
-        const p = (t * edge.speed + edge.offset) % 1;
-        arr[i * 3] = THREE.MathUtils.lerp(edge.src.x, edge.tgt.x, p);
-        arr[i * 3 + 1] = THREE.MathUtils.lerp(edge.src.y, edge.tgt.y, p);
-        arr[i * 3 + 2] = THREE.MathUtils.lerp(edge.src.z, edge.tgt.z, p);
+
+      for (let i = 0; i < pulseCurves.length; i++) {
+        const pulse = pulseCurves[i];
+        const progress = (pulse.offset + t * pulse.speed) % 1.0;
+        pulse.curve.getPoint(progress, _vecA);
+        arr[i * 3] = _vecA.x;
+        arr[i * 3 + 1] = _vecA.y;
+        arr[i * 3 + 2] = _vecA.z;
       }
       attr.needsUpdate = true;
     }
@@ -125,128 +273,109 @@ function GraphScene({
 
   return (
     <>
-      <ambientLight intensity={0.45} />
-      <pointLight position={[-65, 65, 65]} intensity={1.8} color="#56B4F9" />
-      <pointLight position={[65, -65, -65]} intensity={1.6} color="#FF2E93" />
+      <OrbitControls
+        ref={controlsRef}
+        enableDamping
+        dampingFactor={0.06}
+        maxDistance={120}
+        minDistance={3}
+      />
 
-      {/* Graph Edges */}
+      {/* Translucent Community Volumes */}
+      {communityHulls.map((hull) => {
+        const isDimmed = selectedCommunity !== null && hull.id !== selectedCommunity;
+        return (
+          <mesh key={hull.id} position={hull.center}>
+            <sphereGeometry args={[hull.radius, 24, 24]} />
+            <meshPhysicalMaterial
+              color={hull.color}
+              transparent
+              opacity={isDimmed ? 0.01 : 0.05}
+              roughness={0.7}
+              metalness={0.1}
+              depthWrite={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        );
+      })}
+
+      {/* Instanced Mesh Nodes */}
+      <instancedMesh
+        ref={instancedNodesRef}
+        args={[undefined, undefined, nodes.length]}
+        onClick={handleNodeClick}
+        onPointerMove={(e) => {
+          e.stopPropagation();
+          const id = e.instanceId;
+          if (id !== undefined && id < nodes.length) {
+            setHoveredNodeId(nodes[id].id);
+          }
+        }}
+        onPointerOut={() => setHoveredNodeId(null)}
+      >
+        <sphereGeometry args={[1, 20, 20]} />
+        <meshPhysicalMaterial
+          roughness={0.3}
+          metalness={0.15}
+          clearcoat={0.7}
+          clearcoatRoughness={0.25}
+        />
+      </instancedMesh>
+
+      {/* Curved Instanced Edges */}
       <lineSegments>
         <bufferGeometry>
           <bufferAttribute
             attach="attributes-position"
-            count={linePositions.length / 3}
-            array={linePositions}
+            count={edgePositions.length / 3}
+            array={edgePositions}
             itemSize={3}
           />
           <bufferAttribute
             attach="attributes-color"
-            count={lineColors.length / 3}
-            array={lineColors}
+            count={edgeColors.length / 3}
+            array={edgeColors}
             itemSize={3}
           />
         </bufferGeometry>
-        <lineBasicMaterial vertexColors transparent blending={THREE.AdditiveBlending} />
+        <lineBasicMaterial vertexColors transparent opacity={0.25} />
       </lineSegments>
 
-      {/* Traveling Data Signals */}
-      {activeEdges.length > 0 && (
-        <points ref={pulsesRef}>
-          <bufferGeometry>
-            <bufferAttribute
-              attach="attributes-position"
-              count={pulsePositions.length / 3}
-              array={pulsePositions}
-              itemSize={3}
-            />
-            <bufferAttribute
-              attach="attributes-color"
-              count={pulseColors.length / 3}
-              array={pulseColors}
-              itemSize={3}
-            />
-          </bufferGeometry>
-          <pointsMaterial
-            size={1.6}
-            vertexColors
-            transparent
-            opacity={0.9}
-            blending={THREE.AdditiveBlending}
+      {/* Edge Data Pulse Points */}
+      <points ref={pulsesPointsRef}>
+        <bufferGeometry>
+          <bufferAttribute
+            attach="attributes-position"
+            count={pulsePositions.length / 3}
+            array={pulsePositions}
+            itemSize={3}
           />
-        </points>
-      )}
+          <bufferAttribute
+            attach="attributes-color"
+            count={pulseColors.length / 3}
+            array={pulseColors}
+            itemSize={3}
+          />
+        </bufferGeometry>
+        <pointsMaterial size={0.22} vertexColors transparent opacity={0.92} />
+      </points>
 
-      {/* User Nodes */}
-      {nodes.map((node) => {
-        const isHovered = hoveredNodeId === node.id;
-        const isSelected = selectedNode?.id === node.id;
-        const matchesCommunity =
-          selectedCommunity === null || node.community_id === selectedCommunity;
-        const matchesSearch =
-          !searchQuery ||
-          node.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          node.id.toLowerCase().includes(searchQuery.toLowerCase());
-
-        const isHighlighted = matchesCommunity && matchesSearch;
-        const opacity = isHighlighted ? 1.0 : 0.1;
-
-        const baseRadius = 1.4 + Math.min(3.5, (node.pagerank || 0.01) * 75);
-        const scale = isHovered || isSelected ? baseRadius * 1.45 : baseRadius;
-        const activeColor = isSelected ? "#FF2E93" : node.color;
-
-        return (
-          <group key={node.id} position={[node.x, node.y, node.z]}>
-            <mesh
-              scale={[scale, scale, scale]}
-              onPointerOver={(e) => {
-                e.stopPropagation();
-                setHoveredNodeId(node.id);
-              }}
-              onPointerOut={() => setHoveredNodeId(null)}
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedNode(isSelected ? null : node);
-              }}
-            >
-              <sphereGeometry args={[1, 16, 16]} />
-              <meshStandardMaterial
-                color={activeColor}
-                emissive={activeColor}
-                emissiveIntensity={isHovered || isSelected ? 0.9 : 0.3}
-                transparent
-                opacity={opacity}
-                roughness={0.2}
-                metalness={0.75}
-              />
-            </mesh>
-
-            {(isHovered || isSelected || (node.pagerank > 0.04 && isHighlighted)) && (
-              <Html distanceFactor={62} position={[0, scale + 1.6, 0]} center>
-                <div
-                  className={`pointer-events-none px-2 py-0.5 text-[10px] font-mono tracking-wider whitespace-nowrap border ${
-                    isSelected
-                      ? "bg-[#FF2E93] text-white border-white"
-                      : isHovered
-                      ? "bg-black/95 text-[#56B4F9] border-[#56B4F9]/60"
-                      : "bg-black/80 text-zinc-300 border-white/15"
-                  }`}
-                >
-                  @{node.username}
-                </div>
-              </Html>
-            )}
-          </group>
-        );
-      })}
-
-      <OrbitControls
-        ref={controlsRef}
-        enableDamping
-        dampingFactor={0.05}
-        rotateSpeed={0.8}
-        zoomSpeed={1.0}
-        maxDistance={260}
-        minDistance={12}
-      />
+      {/* Top PageRank Labels only — faded by distance */}
+      {topPageRankNodes.map((node) => (
+        <Html
+          key={node.id}
+          position={[node.x * 0.45, node.y * 0.45 + 0.6, node.z * 0.45]}
+          center
+          distanceFactor={18}
+        >
+          <div className="pointer-events-none select-none px-2 py-0.5 bg-surface/85 border border-hairline rounded backdrop-blur-sm whitespace-nowrap shadow-glass">
+            <span className="font-mono text-[9px] text-content font-medium">
+              @{node.username}
+            </span>
+          </div>
+        </Html>
+      ))}
     </>
   );
 }
@@ -262,44 +391,55 @@ export function NetworkGraph3D({
   const [searchQuery, setSearchQuery] = useState("");
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<NetworkNode | null>(null);
-  const [viewMode, setViewMode] = useState<"3d" | "2d">("3d");
+  const [view2D, setView2D] = useState(false);
 
-  const hoveredNode = useMemo(
-    () => (hoveredNodeId ? nodes.find((n) => n.id === hoveredNodeId) : null),
-    [hoveredNodeId, nodes]
-  );
+  const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  const activeNode = selectedNode || hoveredNode;
-
-  const handleSelect = (node: NetworkNode | null) => {
-    setSelectedNode(node);
-    if (onSelectNode) onSelectNode(node);
+  const handleSelect = (n: NetworkNode | null) => {
+    setSelectedNode(n);
+    if (onSelectNode) onSelectNode(n);
   };
 
-  return (
-    <div className="relative w-full h-[640px] bg-black border border-white/15 overflow-hidden">
-      {/* Dual-Rim Atmospheric Glow */}
-      <div
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background:
-            "radial-gradient(circle at 20% 20%, rgba(86, 180, 249, 0.08) 0%, transparent 45%), radial-gradient(circle at 85% 80%, rgba(255, 46, 147, 0.08) 0%, transparent 45%)",
-        }}
-      />
+  const activeNode = selectedNode || (hoveredNodeId ? nodes.find((n) => n.id === hoveredNodeId) : null);
 
-      {/* Top Interactive HUD Bar */}
+  return (
+    <div className="w-full h-full relative overflow-hidden bg-base font-sans rounded-xl border border-hairline">
+      {/* Top Floating Controls Bar */}
       <div className="absolute top-4 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
-        {/* Left: Community Filter Chips */}
-        <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto bg-black/85 p-1.5 border border-white/15 backdrop-blur-sm">
+        <div className="flex items-center gap-2 pointer-events-auto">
+          {/* Search Input */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="SEARCH ACTOR..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="bg-surface/90 border border-hairline rounded pl-8 pr-3 py-1.5 font-mono text-[10px] tracking-[0.15em] text-content placeholder-content-muted/60 focus:outline-none focus:border-ion w-40 sm:w-48 backdrop-blur-md"
+            />
+          </div>
+
+          {/* 2D/3D Toggle */}
+          <button
+            onClick={() => setView2D(!view2D)}
+            className="px-3 py-1.5 bg-surface/90 border border-hairline hover:border-ion rounded font-mono text-[10px] tracking-[0.16em] uppercase text-content-muted hover:text-content flex items-center gap-1.5 backdrop-blur-md transition-colors"
+          >
+            {view2D ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{view2D ? "3D VIEW" : "2D FLAT"}</span>
+          </button>
+        </div>
+
+        {/* Community Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pointer-events-auto bg-surface/90 border border-hairline p-1 rounded backdrop-blur-md">
           <button
             onClick={() => setSelectedCommunity(null)}
-            className={`px-3 py-1 font-mono text-[10px] tracking-[0.16em] uppercase transition-colors ${
+            className={`px-2.5 py-1 font-mono text-[9px] tracking-[0.16em] uppercase rounded transition-colors ${
               selectedCommunity === null
-                ? "bg-[#56B4F9] text-black font-bold"
-                : "text-zinc-400 hover:text-white"
+                ? "bg-ion/20 border border-ion text-ion"
+                : "text-content-muted hover:text-content border border-transparent"
             }`}
           >
-            ALL ({communities.length})
+            ALL
           </button>
           {communities.map((c) => (
             <button
@@ -309,64 +449,27 @@ export function NetworkGraph3D({
                   selectedCommunity === c.community_label_id ? null : c.community_label_id
                 )
               }
-              className={`px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] uppercase flex items-center gap-1.5 transition-colors border ${
+              className={`px-2 py-1 font-mono text-[9px] tracking-[0.16em] uppercase rounded transition-colors flex items-center gap-1.5 border ${
                 selectedCommunity === c.community_label_id
-                  ? "bg-white/15 text-white border-[#FF2E93]"
-                  : "border-transparent text-zinc-400 hover:text-white"
+                  ? "bg-surface-raised border-ion text-content"
+                  : "border-transparent text-content-muted hover:text-content"
               }`}
             >
-              <span className="w-2 h-2" style={{ backgroundColor: c.color }} />
-              {c.name.split(" ")[0]} ({c.member_count})
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: c.color }} />
+              <span>{c.name}</span>
             </button>
           ))}
         </div>
-
-        {/* Right: Search, Reset Focus & View Toggle */}
-        <div className="flex items-center gap-2 pointer-events-auto">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="SEARCH USER NODE..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="bg-black/85 border border-white/15 pl-8 pr-3 py-1.5 font-mono text-[10px] tracking-wider text-white placeholder-zinc-600 focus:outline-none focus:border-[#56B4F9] w-48 transition-colors"
-            />
-          </div>
-
-          {selectedNode && (
-            <button
-              onClick={() => handleSelect(null)}
-              className="px-2.5 py-1.5 bg-black/85 border border-[#FF2E93]/60 font-mono text-[10px] tracking-wider text-[#FF2E93] hover:bg-[#FF2E93] hover:text-white transition-colors flex items-center gap-1"
-              title="Reset Camera Focus"
-            >
-              <RotateCcw className="w-3 h-3" />
-              RESET
-            </button>
-          )}
-
-          <button
-            onClick={() => setViewMode(viewMode === "3d" ? "2d" : "3d")}
-            className="px-3 py-1.5 bg-black/85 border border-white/15 hover:border-[#56B4F9] font-mono text-[10px] tracking-[0.2em] text-zinc-300 hover:text-white transition-colors flex items-center gap-1.5"
-            title="Toggle 2D / 3D Canvas Projection"
-          >
-            {viewMode === "3d" ? (
-              <Eye className="w-3.5 h-3.5 text-[#56B4F9]" />
-            ) : (
-              <EyeOff className="w-3.5 h-3.5 text-[#FF2E93]" />
-            )}
-            {viewMode.toUpperCase()}
-          </button>
-        </div>
       </div>
 
-      {/* 3D Canvas */}
-      {viewMode === "3d" ? (
-        <Canvas
-          camera={{ position: [0, 0, 95], fov: 50 }}
-          gl={{ antialias: true, alpha: true }}
+      {/* Main 3D Canvas */}
+      {!view2D ? (
+        <SceneShell
+          className="w-full h-full cursor-grab active:cursor-grabbing"
+          camera={{ position: [0, 8, 38], fov: 45 }}
+          background="#07090D"
         >
-          <GraphScene
+          <GraphWorld
             nodes={nodes}
             edges={edges}
             selectedCommunity={selectedCommunity}
@@ -376,41 +479,39 @@ export function NetworkGraph3D({
             selectedNode={selectedNode}
             setSelectedNode={handleSelect}
           />
-        </Canvas>
+        </SceneShell>
       ) : (
-        /* 2D SVG Fallback Projection */
-        <div className="w-full h-full flex items-center justify-center p-8 overflow-auto">
-          <svg className="w-full h-full max-w-4xl" viewBox="-65 -65 130 130">
+        /* 2D Flat View Fallback */
+        <div className="w-full h-full flex items-center justify-center p-8 bg-surface">
+          <svg className="w-full h-full max-w-3xl max-h-[600px]" viewBox="-50 -50 100 100">
             {edges.map((e, idx) => {
-              const src = nodes.find((n) => n.id === e.source);
-              const tgt = nodes.find((n) => n.id === e.target);
+              const src = nodeMap.get(e.source);
+              const tgt = nodeMap.get(e.target);
               if (!src || !tgt) return null;
               const match =
                 selectedCommunity === null ||
-                (src.community_id === selectedCommunity &&
-                  tgt.community_id === selectedCommunity);
+                (src.community_id === selectedCommunity && tgt.community_id === selectedCommunity);
               return (
                 <line
                   key={idx}
-                  x1={src.x * 0.7}
-                  y1={src.y * 0.7}
-                  x2={tgt.x * 0.7}
-                  y2={tgt.y * 0.7}
+                  x1={src.x * 0.4}
+                  y1={src.y * 0.4}
+                  x2={tgt.x * 0.4}
+                  y2={tgt.y * 0.4}
                   stroke={src.color}
                   strokeOpacity={match ? 0.35 : 0.05}
-                  strokeWidth={0.4}
+                  strokeWidth={0.5}
                 />
               );
             })}
             {nodes.map((n) => {
-              const match =
-                selectedCommunity === null || n.community_id === selectedCommunity;
+              const match = selectedCommunity === null || n.community_id === selectedCommunity;
               return (
                 <circle
                   key={n.id}
-                  cx={n.x * 0.7}
-                  cy={n.y * 0.7}
-                  r={1.5 + n.pagerank * 30}
+                  cx={n.x * 0.4}
+                  cy={n.y * 0.4}
+                  r={2 + (n.pagerank || 0) * 25}
                   fill={n.color}
                   fillOpacity={match ? 0.95 : 0.15}
                   className="cursor-pointer hover:stroke-white hover:stroke-1"
@@ -424,60 +525,60 @@ export function NetworkGraph3D({
 
       {/* Floating HUD: Active Node Telemetry Panel */}
       {activeNode && (
-        <div className="absolute bottom-4 left-4 z-10 w-72 p-4 bg-black/95 border border-white/20 backdrop-blur-sm">
-          <div className="flex items-center justify-between pb-2.5 border-b border-white/15">
+        <div className="absolute bottom-4 left-4 z-10 w-72 p-4 bg-surface/95 border border-hairline rounded-xl backdrop-blur-md shadow-glass">
+          <div className="flex items-center justify-between pb-2.5 border-b border-hairline">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5" style={{ backgroundColor: activeNode.color }} />
-              <span className="font-mono font-semibold text-white text-xs tracking-wider">
+              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: activeNode.color }} />
+              <span className="font-mono font-semibold text-content text-xs tracking-wider">
                 @{activeNode.username}
               </span>
             </div>
-            <span className="text-[9px] uppercase font-mono tracking-[0.2em] px-2 py-0.5 border border-white/15 text-zinc-300">
+            <span className="text-[9px] uppercase font-mono tracking-[0.16em] px-2 py-0.5 border border-hairline rounded text-content-muted">
               {activeNode.community_name}
             </span>
           </div>
 
           <div className="grid grid-cols-3 gap-2 my-3 text-center">
-            <div className="bg-[#08090c] border border-white/10 p-2">
-              <div className="text-[9px] font-mono tracking-wider text-zinc-500 uppercase">
+            <div className="bg-raised border border-hairline rounded p-2">
+              <div className="text-[8px] font-mono tracking-wider text-content-muted uppercase">
                 PageRank
               </div>
-              <div className="text-xs font-mono font-semibold text-[#56B4F9] mt-0.5 tabular-nums">
+              <div className="text-xs font-mono font-semibold text-ion mt-0.5 tabular-nums">
                 {activeNode.pagerank.toFixed(4)}
               </div>
             </div>
-            <div className="bg-[#08090c] border border-white/10 p-2">
-              <div className="text-[9px] font-mono tracking-wider text-zinc-500 uppercase">
+            <div className="bg-raised border border-hairline rounded p-2">
+              <div className="text-[8px] font-mono tracking-wider text-content-muted uppercase">
                 Degree
               </div>
-              <div className="text-xs font-mono font-semibold text-[#FF2E93] mt-0.5 tabular-nums">
+              <div className="text-xs font-mono font-semibold text-rose mt-0.5 tabular-nums">
                 {activeNode.degree.toFixed(3)}
               </div>
             </div>
-            <div className="bg-[#08090c] border border-white/10 p-2">
-              <div className="text-[9px] font-mono tracking-wider text-zinc-500 uppercase">
+            <div className="bg-raised border border-hairline rounded p-2">
+              <div className="text-[8px] font-mono tracking-wider text-content-muted uppercase">
                 Between
               </div>
-              <div className="text-xs font-mono font-semibold text-white mt-0.5 tabular-nums">
+              <div className="text-xs font-mono font-semibold text-content mt-0.5 tabular-nums">
                 {activeNode.betweenness.toFixed(3)}
               </div>
             </div>
           </div>
 
-          <div className="text-[10px] font-mono tracking-wider text-zinc-400 flex justify-between items-center pt-1">
+          <div className="text-[10px] font-mono tracking-wider text-content-muted flex justify-between items-center pt-1 border-t border-hairline">
             <span>
-              FOLLOWERS: <strong className="text-white">{activeNode.followers.toLocaleString()}</strong>
+              TOPIC: <strong className="text-content font-medium">{activeNode.primary_topic || "General"}</strong>
             </span>
             <span>
-              FOLLOWING: <strong className="text-white">{activeNode.following.toLocaleString()}</strong>
+              FOLLOWERS: <strong className="text-content">{activeNode.followers.toLocaleString()}</strong>
             </span>
           </div>
         </div>
       )}
 
       {/* Controls Hint Overlay */}
-      <div className="absolute bottom-4 right-4 z-10 text-[9px] font-mono tracking-[0.22em] uppercase text-zinc-500 bg-black/80 px-3 py-1.5 border border-white/10 pointer-events-none">
-        CLICK NODE TO FOCUS // DRAG TO ORBIT // SCROLL TO ZOOM
+      <div className="absolute bottom-4 right-4 z-10 text-[9px] font-mono tracking-[0.2em] uppercase text-content-muted bg-surface/90 px-3 py-1.5 border border-hairline rounded pointer-events-none backdrop-blur-md">
+        CLICK NODE TO FLY-TO // ORBIT & ZOOM // ESC TO CLEAR
       </div>
     </div>
   );
