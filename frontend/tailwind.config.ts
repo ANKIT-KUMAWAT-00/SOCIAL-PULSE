@@ -9,38 +9,87 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        display: ["'Syncopate'", "'Futura'", "'Avenir Next'", "sans-serif"],
-        sans: ["'Space Grotesk'", "'Avenir Next'", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
-        mono: ["'JetBrains Mono'", "'SF Mono'", "'Menlo'", "ui-monospace", "monospace"],
+        display: ["'Syncopate'", "sans-serif"],
+        sans: ["'Space Grotesk'", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+        mono: ["'JetBrains Mono'", "ui-monospace", "monospace"],
       },
       colors: {
-        void: {
-          DEFAULT: "#000000",
-          950: "#000000",
-          900: "#050608",
-          850: "#0a0b10",
-          800: "#11131a",
+        base: "#07090D",
+        surface: {
+          DEFAULT: "#0E1218",
+          raised: "#151B24",
+          border: "rgba(190, 215, 255, 0.14)",
+          highlight: "rgba(255, 255, 255, 0.06)",
         },
+        raised: "#151B24",
+        hairline: "rgba(190, 215, 255, 0.14)",
+        content: {
+          DEFAULT: "#E8EEF6",
+          muted: "#8C9BB0",
+        },
+        // Accents (colour-blind safe palette)
+        ion: {
+          DEFAULT: "#4FA3E0",
+          light: "#79BCED",
+          dark: "#2A81C2",
+        },
+        amber: {
+          DEFAULT: "#E8A33D",
+          light: "#F0BA66",
+          dark: "#C7821B",
+        },
+        teal: {
+          DEFAULT: "#4DB6A0",
+          light: "#75C8B6",
+          dark: "#339480",
+        },
+        rose: {
+          DEFAULT: "#D96C75",
+          light: "#E58E95",
+          dark: "#BA4953",
+        },
+        violet: {
+          DEFAULT: "#9B8AE0",
+          light: "#B6A9EA",
+          dark: "#7964C9",
+        },
+        lime: {
+          DEFAULT: "#C2CF6B",
+          light: "#D2DC8D",
+          dark: "#9EAC44",
+        },
+        noise: {
+          DEFAULT: "#5B6678",
+          light: "#788497",
+          dark: "#414B5A",
+        },
+        // Aliases for backward compatibility
         electric: {
-          DEFAULT: "#56B4F9",
-          light: "#7CC8FF",
-          dark: "#2589D8",
+          DEFAULT: "#4FA3E0",
+          light: "#79BCED",
+          dark: "#2A81C2",
         },
         cyber: {
-          DEFAULT: "#FF2E93",
-          light: "#FF66B2",
-          dark: "#D11471",
+          DEFAULT: "#D96C75",
+          light: "#E58E95",
+          dark: "#BA4953",
         },
-        surface: {
-          base: "#050608",
-          elevated: "#0a0b10",
-          border: "rgba(255, 255, 255, 0.12)",
-          borderStrong: "rgba(255, 255, 255, 0.22)",
+        void: {
+          DEFAULT: "#07090D",
+          950: "#07090D",
+          900: "#0A0D13",
+          850: "#0E1218",
+          800: "#151B24",
         },
       },
       boxShadow: {
-        "blue-glow": "0 0 32px -4px rgba(86, 180, 249, 0.35)",
-        "pink-glow": "0 0 32px -4px rgba(255, 46, 147, 0.35)",
+        glass: "0 8px 32px 0 rgba(0, 0, 0, 0.37), inset 0 1px 0 0 rgba(255, 255, 255, 0.08)",
+        "glass-raised": "0 14px 40px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 0 rgba(255, 255, 255, 0.12)",
+        "soft-depth": "0 20px 48px -12px rgba(2, 6, 12, 0.8)",
+      },
+      backgroundImage: {
+        "specular-gradient": "radial-gradient(circle at var(--mouse-x, 50%) var(--mouse-y, 50%), rgba(255,255,255,0.06), transparent 60%)",
+        "glass-gradient": "linear-gradient(180deg, rgba(21, 27, 36, 0.75) 0%, rgba(14, 18, 24, 0.85) 100%)",
       },
     },
   },

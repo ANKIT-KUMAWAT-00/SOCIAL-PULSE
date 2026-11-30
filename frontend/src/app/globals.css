@@ -4,63 +4,109 @@
 
 :root {
   color-scheme: dark;
-  --void-bg: #000000;
-  --carbon-surface: #06070a;
-  --electric-blue: #56b4f9;
-  --cyber-pink: #ff2e93;
-  --hairline: rgba(255, 255, 255, 0.14);
+  --base: #07090D;
+  --surface: #0E1218;
+  --raised: #151B24;
+  --hairline: rgba(190, 215, 255, 0.14);
+  --text: #E8EEF6;
+  --muted: #8C9BB0;
+  
+  /* Calibrated color-blind safe accents */
+  --ion: #4FA3E0;
+  --amber: #E8A33D;
+  --teal: #4DB6A0;
+  --rose: #D96C75;
+  --violet: #9B8AE0;
+  --lime: #C2CF6B;
+  --noise: #5B6678;
+
+  /* Aliases */
+  --void-bg: #07090D;
+  --carbon-surface: #0E1218;
+  --electric-blue: #4FA3E0;
+  --cyber-pink: #D96C75;
 }
 
 html,
 body {
-  background-color: #000000;
-  color: #ffffff;
+  background-color: var(--base);
+  color: var(--text);
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  font-family: var(--font-space-grotesk, 'Space Grotesk'), sans-serif;
 }
 
-/* Precision Hairline Scrollbar */
+/* Subtle precision scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #000000;
+  background: var(--base);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(190, 215, 255, 0.18);
+  border-radius: 2px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #56b4f9;
+  background: var(--ion);
 }
 
-/* Editorial Obsidian Architectural Surfaces */
+/* Glass panel with calibrated depth, 1px top highlight, and backdrop-filter */
+.glass-panel {
+  background: linear-gradient(180deg, rgba(21, 27, 36, 0.8) 0%, rgba(14, 18, 24, 0.88) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+.glass-panel-raised {
+  background: linear-gradient(180deg, rgba(28, 36, 48, 0.85) 0%, rgba(21, 27, 36, 0.92) 100%);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(190, 215, 255, 0.2);
+  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Legacy compatibility classes mapped to calibrated realism */
 .editorial-panel {
-  background-color: #050608;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, rgba(21, 27, 36, 0.8) 0%, rgba(14, 18, 24, 0.88) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.5), inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
 }
 
 .editorial-panel-hover {
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.25s ease, transform 0.2s ease;
 }
 
 .editorial-panel-hover:hover {
-  border-color: rgba(86, 180, 249, 0.45);
-  background-color: #090b10;
+  border-color: rgba(79, 163, 224, 0.4);
+  background: linear-gradient(180deg, rgba(26, 34, 46, 0.85) 0%, rgba(18, 23, 31, 0.92) 100%);
 }
 
+/* Soft, physically plausible clarity instead of aggressive neon glow */
 .glow-text-blue {
-  text-shadow: 0 0 36px rgba(86, 180, 249, 0.35);
+  color: var(--ion);
 }
 
 .glow-text-pink {
-  text-shadow: 0 0 36px rgba(255, 46, 147, 0.35);
+  color: var(--rose);
 }
 
+/* Accessible focus ring */
+*:focus-visible {
+  outline: 2px solid var(--ion);
+  outline-offset: 2px;
+}
+
+/* Accessibility: respect user preference for reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -68,5 +114,6 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

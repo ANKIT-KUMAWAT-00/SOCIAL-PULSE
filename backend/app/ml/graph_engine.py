@@ -5,16 +5,13 @@ from collections import Counter
 from typing import List, Dict, Any, Tuple, Optional
 
 COMMUNITY_COLORS = [
-    "#56B4F9", # Electric Sky Blue
-    "#FF2E93", # Cyber Magenta
-    "#22D3EE", # Ice Cyan
-    "#C084FC", # Luminous Orchid
-    "#34D399", # Mint Pulse
-    "#FBBF24", # Amber Gold
-    "#FB7185", # Coral Rose
-    "#60A5FA", # Cobalt Glow
-    "#E879F9", # Fuchsia Spark
-    "#94A3B8"  # Silver Mist
+    "#4FA3E0", # Ion Blue
+    "#E8A33D", # Amber
+    "#4DB6A0", # Teal
+    "#D96C75", # Rose
+    "#9B8AE0", # Violet
+    "#C2CF6B", # Lime
+    "#5B6678", # Desaturated Grey (Noise/Outliers)
 ]
 
 class CommunityEngine:

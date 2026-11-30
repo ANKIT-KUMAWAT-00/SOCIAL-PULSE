@@ -11,20 +11,16 @@ import umap
 from app.ml.preprocessor import preprocess_corpus
 from app.ml.metrics import compute_clustering_metrics
 
-# Distinct obsidian-contrast editorial palette for clusters
+# Calibrated realism palette for clusters (colour-blind safe)
 CLUSTER_COLORS = [
-    "#56B4F9", # Electric Sky Blue
-    "#FF2E93", # Cyber Magenta
-    "#22D3EE", # Ice Cyan
-    "#C084FC", # Luminous Orchid
-    "#34D399", # Mint Pulse
-    "#FBBF24", # Amber Gold
-    "#FB7185", # Coral Rose
-    "#60A5FA", # Cobalt Glow
-    "#E879F9", # Fuchsia Spark
-    "#94A3B8"  # Silver Mist
+    "#4FA3E0", # Ion Blue
+    "#E8A33D", # Amber
+    "#4DB6A0", # Teal
+    "#D96C75", # Rose
+    "#9B8AE0", # Violet
+    "#C2CF6B", # Lime
 ]
-OUTLIER_COLOR = "#475569" # Muted Slate for outliers / noise
+OUTLIER_COLOR = "#5B6678" # Desaturated Grey for outliers / noise
 
 class TopicEngine:
     def __init__(self):

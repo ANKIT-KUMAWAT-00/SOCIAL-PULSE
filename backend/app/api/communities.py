@@ -80,7 +80,7 @@ def get_network_graph(
             username=u.username,
             community_id=cid,
             community_name=name_map.get(cid, f"Community #{cid+1}"),
-            color=color_map.get(cid, "#06b6d4"),
+            color=color_map.get(cid, "#4FA3E0"),
             degree=round(u.degree_centrality or 0.0, 4),
             betweenness=round(u.betweenness_centrality or 0.0, 4),
             pagerank=round(u.pagerank or 0.0, 4),

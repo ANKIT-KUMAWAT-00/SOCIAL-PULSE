@@ -114,7 +114,7 @@ class CrossAnalyzer:
                 {
                     "id": t["cluster_label_id"],
                     "name": t["name"],
-                    "color": t.get("color", "#8b5cf6")
+                    "color": t.get("color", "#9B8AE0")
                 }
                 for t in valid_topics
             ],
@@ -122,7 +122,7 @@ class CrossAnalyzer:
                 {
                     "id": c["community_label_id"],
                     "name": c["name"],
-                    "color": c.get("color", "#06b6d4"),
+                    "color": c.get("color", "#4FA3E0"),
                     "member_count": c.get("member_count", 0),
                     "top_discussed_topics": c.get("top_discussed_topics", [])
                 }
