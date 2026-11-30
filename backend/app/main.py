@@ -1,4 +1,5 @@
 import os
+import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
@@ -18,10 +19,11 @@ from app.models.post import SocialPost
 from app.utils.synthetic_data import generate_synthetic_social_dataset
 from app.ml.preprocessor import clean_social_text
 
-# Ensure all tables are created immediately
+# Ensure all tables are created
 Base.metadata.create_all(bind=engine)
 
-def init_seed_data():
+def _seed_worker():
+    """Runs in a background thread so startup is non-blocking."""
     db = SessionLocal()
     try:
         existing_ds = db.query(Dataset).first()
@@ -76,7 +78,6 @@ def init_seed_data():
             ds.num_relationships = len(raw_data["relationships"])
             db.commit()
 
-            # Run ML analysis
             execute_full_dataset_pipeline(ds.id, db)
             print("[SocialPulse] Initial benchmark dataset seeded and analyzed successfully.")
     except Exception as e:
@@ -84,12 +85,14 @@ def init_seed_data():
     finally:
         db.close()
 
-# Seed upon load
-init_seed_data()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Launch seeding in background thread so startup is not blocked
+    seed_thread = threading.Thread(target=_seed_worker, daemon=True, name="seed-worker")
+    seed_thread.start()
     yield
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -98,21 +101,31 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Use specific origins (not "*" with credentials)
+cors_origins = [o for o in settings.CORS_ORIGINS if o != "*"]
+if not cors_origins:
+    cors_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Mount Routers under /api
 app.include_router(datasets_router, prefix=settings.API_V1_STR)
 app.include_router(topics_router, prefix=settings.API_V1_STR)
 app.include_router(communities_router, prefix=settings.API_V1_STR)
 app.include_router(analytics_router, prefix=settings.API_V1_STR)
 app.include_router(experiments_router, prefix=settings.API_V1_STR)
 app.include_router(jobs_router, prefix=settings.API_V1_STR)
+
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "healthy", "version": settings.VERSION}
+
 
 @app.get("/")
 def root():

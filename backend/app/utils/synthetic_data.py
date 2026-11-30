@@ -41,7 +41,7 @@ TOPIC_TEMPLATES = {
         ]
     },
     "Web3 & Cryptography": {
-        "keywords": ["zero-knowledge proofs", "smart contract", "ZK-rollup", "liquidity pool", "consensus mechanism", "elliptic curve", "MEV protection", "decentralized validator", "merkle tree", "gas optimization", "st托管", "layer 2"],
+        "keywords": ["zero-knowledge proofs", "smart contract", "ZK-rollup", "liquidity pool", "consensus mechanism", "elliptic curve", "MEV protection", "decentralized validator", "merkle tree", "gas optimization", "staking", "layer 2"],
         "templates": [
             "Deep dive into recursive {keywords[0]} for scaling throughput on {keywords[11]}. Mind-blowing proof compression.",
             "Auditing a high-TVL {keywords[1]} for reentrancy vulnerabilities. Always use checks-effects-interactions and reentrancy guards.",

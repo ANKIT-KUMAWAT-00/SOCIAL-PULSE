@@ -2,6 +2,8 @@
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ["three"],
+  // Required for Docker standalone output
+  output: process.env.DOCKER_BUILD === '1' ? 'standalone' : undefined,
   async rewrites() {
     return [
       {

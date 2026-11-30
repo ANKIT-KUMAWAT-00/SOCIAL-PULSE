@@ -132,16 +132,23 @@ class TopicEngine:
             return np.zeros(n_samples, dtype=int)
 
         if algorithm == "hdbscan":
-            min_c_size = min(min_cluster_size, max(2, n_samples // 10))
+            # Scale min_cluster_size: aim for 5-10% of dataset, floor at 5, ceil at 30
+            min_c_size = max(5, min(30, max(min_cluster_size, n_samples // 20)))
+            # Use leaf selection for fewer, larger clusters
             clusterer = hdbscan.HDBSCAN(
                 min_cluster_size=min_c_size,
+                min_samples=max(3, min_c_size // 3),
                 metric="euclidean",
-                cluster_selection_method="eom"
+                cluster_selection_method="leaf",
+                cluster_selection_epsilon=0.0,
+                prediction_data=False
             )
             labels = clusterer.fit_predict(features)
-            # If all are outliers, fall back to K-Means
-            if np.all(labels == -1):
-                km = KMeans(n_clusters=min(n_clusters, max(2, n_samples // 4)), random_state=42, n_init='auto')
+            unique_valid = len(set(labels) - {-1})
+            # If > 10 clusters or all outliers, fall back to K-Means with n_clusters=5
+            if np.all(labels == -1) or unique_valid > 10:
+                k = min(n_clusters, max(2, n_samples // 20))
+                km = KMeans(n_clusters=k, random_state=42, n_init='auto')
                 labels = km.fit_predict(features)
             return labels
 

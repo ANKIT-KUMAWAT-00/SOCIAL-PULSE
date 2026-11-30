@@ -123,7 +123,8 @@ class CrossAnalyzer:
                     "id": c["community_label_id"],
                     "name": c["name"],
                     "color": c.get("color", "#06b6d4"),
-                    "member_count": c.get("member_count", 0)
+                    "member_count": c.get("member_count", 0),
+                    "top_discussed_topics": c.get("top_discussed_topics", [])
                 }
                 for c in enriched_communities
             ],

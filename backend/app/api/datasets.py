@@ -114,8 +114,19 @@ def execute_full_dataset_pipeline(dataset_id: int, db: Session, job_id: Optional
         for r in rels
     ]
 
-    comm_res = community_engine.run_community_pipeline(user_dicts, rel_dicts)
-
+    # Build post_dicts with topic assignments for primary_topic resolution
+    post_dicts_for_comm = [
+        {
+            "user_id_str": p.user_id_str,
+            "topic_cluster_id": p.topic_cluster_id,
+            "topic_name": next(
+                (t["name"] for t in topic_res["cluster_summaries"] if t["cluster_label_id"] == p.topic_cluster_id),
+                "General"
+            )
+        }
+        for p in posts
+    ]
+    comm_res = community_engine.run_community_pipeline(user_dicts, rel_dicts, post_dicts=post_dicts_for_comm)
     if job_id and job:
         job.progress = 80.0
         job.message = "Synthesizing Cross-Sectional Topic-Community Matrix..."

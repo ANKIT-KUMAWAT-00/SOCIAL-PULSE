@@ -1,12 +1,15 @@
-from typing import List, Optional
+from typing import List, Optional, Dict
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from collections import Counter
 
 from app.database import get_db
 from app.models.dataset import Dataset
 from app.models.user import SocialUser
 from app.models.relationship import UserRelationship
 from app.models.community import Community
+from app.models.topic import TopicCluster
+from app.models.post import SocialPost
 from app.schemas.community import (
     CommunityResponse,
     CommunityRunRequest,
@@ -55,6 +58,20 @@ def get_network_graph(
     color_map = {c.community_label_id: c.color for c in comms}
     name_map = {c.community_label_id: c.name for c in comms}
 
+    # Build topic name map
+    topics = db.query(TopicCluster).filter(TopicCluster.dataset_id == dataset_id).all()
+    topic_name_map = {t.cluster_label_id: t.name for t in topics}
+    # Build user primary topic from post topic assignments
+    posts_data = db.query(SocialPost).filter(SocialPost.dataset_id == dataset_id).all()
+    user_topic_counts: Dict[str, Counter] = {}
+    for p in posts_data:
+        if p.topic_cluster_id is not None and p.topic_cluster_id != -1:
+            user_topic_counts.setdefault(p.user_id_str, Counter())[p.topic_cluster_id] += 1
+    user_primary_topic: Dict[str, str] = {}
+    for uid, counter in user_topic_counts.items():
+        best_tid = counter.most_common(1)[0][0]
+        user_primary_topic[uid] = topic_name_map.get(best_tid, "General")
+
     nodes = []
     for u in users:
         cid = u.community_id if u.community_id is not None else 0
@@ -69,7 +86,7 @@ def get_network_graph(
             pagerank=round(u.pagerank or 0.0, 4),
             followers=u.follower_count or 0,
             following=u.following_count or 0,
-            primary_topic="General",
+            primary_topic=user_primary_topic.get(u.user_id_str, "General"),
             x=u.pos_x or 0.0,
             y=u.pos_y or 0.0,
             z=u.pos_z or 0.0

@@ -1,7 +1,8 @@
 import time
 import networkx as nx
 import community as community_louvain
-from typing import List, Dict, Any, Tuple
+from collections import Counter
+from typing import List, Dict, Any, Tuple, Optional
 
 COMMUNITY_COLORS = [
     "#56B4F9", # Electric Sky Blue
@@ -21,7 +22,8 @@ class CommunityEngine:
         self,
         users: List[Dict[str, Any]],
         relationships: List[Dict[str, Any]],
-        resolution: float = 1.0
+        resolution: float = 1.0,
+        post_dicts: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
         """
         Executes end-to-end Social Community Discovery pipeline:
@@ -92,6 +94,21 @@ class CommunityEngine:
 
         density = float(nx.density(G))
 
+        # Compute per-user primary topic from post_dicts
+        user_primary_topic: Dict[str, str] = {}
+        if post_dicts:
+            user_topic_counts: Dict[str, Counter] = {}
+            for p in post_dicts:
+                uid = p.get("user_id_str")
+                tid = p.get("topic_cluster_id")
+                tname = p.get("topic_name", "General")
+                if uid is not None and tid is not None and tid != -1:
+                    user_topic_counts.setdefault(uid, Counter())
+                    user_topic_counts[uid][tname] += 1
+            for uid, counter in user_topic_counts.items():
+                if counter:
+                    user_primary_topic[uid] = counter.most_common(1)[0][0]
+
         # 4. Generate 3D Force-Directed Layout Coordinates for Three.js
         try:
             # 3D Spring layout positions
@@ -137,7 +154,7 @@ class CommunityEngine:
                 "pagerank": round(float(pagerank.get(n, 0.0)), 4),
                 "followers": G.nodes[n].get("followers", 0),
                 "following": G.nodes[n].get("following", 0),
-                "primary_topic": "General",
+                "primary_topic": user_primary_topic.get(n, "General"),
                 "x": round(float(coords[0]) * 100.0, 2), # Scale for 3D world space
                 "y": round(float(coords[1]) * 100.0, 2),
                 "z": round(float(coords[2]) * 100.0, 2)
