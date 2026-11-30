@@ -109,6 +109,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
           <button
             onClick={() => setCollapsed(!collapsed)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             className="hidden lg:flex w-6 h-6 border border-hairline hover:border-ion text-content-muted hover:text-content items-center justify-center transition-colors rounded"
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
@@ -140,6 +141,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
                 onClick={() => refreshDatasets()}
                 disabled={loadingDatasets}
                 title="Refresh dataset list"
+                aria-label="Refresh dataset list"
                 className="text-content-muted hover:text-ion transition-colors p-0.5"
               >
                 <RefreshCw

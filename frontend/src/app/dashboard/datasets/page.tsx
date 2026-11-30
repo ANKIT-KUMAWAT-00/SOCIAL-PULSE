@@ -340,6 +340,7 @@ export default function DatasetManagementPage() {
                           }}
                           className="text-zinc-500 hover:text-[#FF2E93] transition-colors p-1"
                           title="Delete dataset"
+                          aria-label="Delete dataset"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

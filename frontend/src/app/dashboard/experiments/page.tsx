@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { FlaskConical, Play, Sliders, AlertCircle, RefreshCw } from "lucide-react";
+import { FlaskConical, Play, Sliders, AlertCircle, RefreshCw, BarChart3 } from "lucide-react";
 import { api } from "@/lib/api";
 import { MLExperiment } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
@@ -12,6 +12,9 @@ export default function ExperimentsPage() {
   const [loading, setLoading] = useState(true);
   const [runningExp, setRunningExp] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [chartMetric, setChartMetric] = useState<"silhouette" | "davies" | "duration">(
+    "silhouette"
+  );
 
   const [algoType, setAlgoType] = useState<string>("kmeans");
   const [expName, setExpName] = useState<string>("");
@@ -21,6 +24,21 @@ export default function ExperimentsPage() {
   const [eps, setEps] = useState<number>(0.5);
   const [minSamples, setMinSamples] = useState<number>(5);
   const [resolution, setResolution] = useState<number>(1.0);
+
+  // Apply user's saved default preferences if configured in Settings
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("socialpulse_preferences_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.defaultAlgo) setAlgoType(parsed.defaultAlgo);
+        if (parsed.defaultFeature) setFeatureExtractor(parsed.defaultFeature);
+        if (parsed.defaultDim) setDimReduction(parsed.defaultDim);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const loadExperiments = useCallback(async () => {
     if (!selectedDatasetId) return;
@@ -83,12 +101,24 @@ export default function ExperimentsPage() {
     }
   };
 
+  // Compute comparison chart data
+  const chartExps = experiments.slice(0, 8);
+  const getMetricValue = (exp: MLExperiment): number | null => {
+    if (chartMetric === "silhouette") return exp.silhouette_score;
+    if (chartMetric === "davies") return exp.davies_bouldin_score;
+    return exp.execution_time_ms;
+  };
+  const validVals = chartExps
+    .map(getMetricValue)
+    .filter((v): v is number => v !== null && v !== undefined);
+  const maxChartVal = Math.max(...validVals.map(Math.abs), 0.001);
+
   return (
     <div className="space-y-8 max-w-[1400px] mx-auto">
       {/* Header */}
       <div className="pb-6 border-b border-white/15">
         <div className="font-mono text-[10px] tracking-[0.34em] text-[#56B4F9] uppercase mb-2">
-          07 // BENCHMARK LAB
+          09 // BENCHMARK LAB
         </div>
         <h1 className="font-display text-2xl sm:text-3xl tracking-[0.06em] uppercase text-white flex items-center gap-3">
           <FlaskConical className="w-6 h-6 text-[#56B4F9]" />
@@ -264,6 +294,71 @@ export default function ExperimentsPage() {
           </div>
         </form>
       </div>
+
+      {/* Algorithm Comparison Chart */}
+      {chartExps.length > 0 && (
+        <div className="border border-white/15 bg-[#050608] p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+            <h3 className="font-display text-xs tracking-[0.14em] uppercase text-white flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#56B4F9]" />
+              <span>ALGORITHM COMPARISON CHART</span>
+            </h3>
+            <div className="flex gap-1.5">
+              {[
+                { key: "silhouette", label: "SILHOUETTE (HIGHER BETTER)" },
+                { key: "davies", label: "DAVIES-BOULDIN (LOWER BETTER)" },
+                { key: "duration", label: "DURATION (MS)" },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setChartMetric(tab.key as any)}
+                  className={`px-3 py-1 font-mono text-[9px] tracking-[0.16em] uppercase border transition-colors ${
+                    chartMetric === tab.key
+                      ? "bg-[#56B4F9] text-black font-bold border-[#56B4F9]"
+                      : "bg-black border-white/15 text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {chartExps.map((exp) => {
+              const val = getMetricValue(exp);
+              const pct =
+                val !== null && val !== undefined
+                  ? Math.max(4, (Math.abs(val) / maxChartVal) * 100)
+                  : 0;
+              return (
+                <div key={exp.id} className="space-y-1">
+                  <div className="flex justify-between font-mono text-[11px]">
+                    <span className="text-white font-medium">{exp.name}</span>
+                    <span className="text-zinc-400 tabular-nums">
+                      {val !== null && val !== undefined
+                        ? chartMetric === "duration"
+                          ? `${val.toFixed(1)} ms`
+                          : val.toFixed(4)
+                        : "N/A (unsuitable partition)"}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-black border border-white/10">
+                    <div
+                      className="h-full transition-all"
+                      style={{
+                        width: `${pct}%`,
+                        backgroundColor:
+                          chartMetric === "davies" ? "#FF2E93" : "#56B4F9",
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Results Table */}
       <div className="border border-white/15 bg-[#050608] p-6 space-y-4">

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { TrendingUp, Clock, Flame, AlertCircle } from "lucide-react";
 import { api } from "@/lib/api";
 import { TrendingTopicItem } from "@/types";
@@ -11,6 +11,8 @@ export default function TrendingTopicsPage() {
   const [topics, setTopics] = useState<TrendingTopicItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [hiddenTopicIds, setHiddenTopicIds] = useState<Set<number>>(new Set());
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   const loadTrending = useCallback(async () => {
     try {
@@ -18,6 +20,7 @@ export default function TrendingTopicsPage() {
       setError(null);
       const res = await api.getTrendingTopics(selectedDatasetId ?? undefined);
       setTopics(res.trending_topics);
+      setHiddenTopicIds(new Set());
     } catch (err: any) {
       setError(err.message || "Failed to load trending topics.");
     } finally {
@@ -28,6 +31,43 @@ export default function TrendingTopicsPage() {
   useEffect(() => {
     loadTrending();
   }, [loadTrending]);
+
+  const topChartTopics = useMemo(() => topics.slice(0, 6), [topics]);
+
+  const { allDates, maxY } = useMemo(() => {
+    const dateSet = new Set<string>();
+    let peak = 1;
+    topChartTopics.forEach((t) => {
+      t.temporal_volume.forEach((pt) => {
+        dateSet.add(pt.date);
+        if (pt.count > peak) peak = pt.count;
+      });
+    });
+    // Sort chronologically assuming format like "Oct 12", "Nov 03"
+    const sorted = Array.from(dateSet).sort((a, b) => {
+      const da = Date.parse(`${a} ${new Date().getFullYear()}`);
+      const db = Date.parse(`${b} ${new Date().getFullYear()}`);
+      if (!isNaN(da) && !isNaN(db)) return da - db;
+      return a.localeCompare(b);
+    });
+    return { allDates: sorted, maxY: peak };
+  }, [topChartTopics]);
+
+  const toggleTopic = (id: number) => {
+    setHiddenTopicIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const volumeLeader = useMemo(() => {
+    if (topics.length === 0) return null;
+    return [...topics].sort((a, b) => b.post_count - a.post_count)[0];
+  }, [topics]);
+
+  const fastestRising = topics[0] || null;
 
   if (loading) {
     return (
@@ -58,12 +98,17 @@ export default function TrendingTopicsPage() {
     );
   }
 
+  const svgW = 860;
+  const svgH = 240;
+  const padX = 40;
+  const padY = 24;
+
   return (
     <div className="space-y-8 max-w-[1400px] mx-auto">
       {/* Header */}
       <div className="pb-6 border-b border-white/15">
         <div className="font-mono text-[10px] tracking-[0.34em] text-[#56B4F9] uppercase mb-2">
-          06 // TEMPORAL DYNAMICS
+          07 // TEMPORAL DYNAMICS
         </div>
         <h1 className="font-display text-2xl sm:text-3xl tracking-[0.06em] uppercase text-white flex items-center gap-3">
           <Flame className="w-6 h-6 text-[#FF2E93]" />
@@ -73,6 +118,208 @@ export default function TrendingTopicsPage() {
           DISTINGUISHING RAW POST VOLUME FROM GENUINE TEMPORAL GROWTH VELOCITY
         </p>
       </div>
+
+      {/* Volume vs. Velocity Distinction Strip */}
+      {(volumeLeader || fastestRising) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 border border-white/15 divide-y md:divide-y-0 md:divide-x divide-white/15 bg-[#050608]">
+          {fastestRising && (
+            <div className="p-5 flex items-center justify-between gap-4">
+              <div>
+                <div className="font-mono text-[9px] tracking-[0.26em] text-[#FF2E93] uppercase">
+                  FASTEST RISING VELOCITY
+                </div>
+                <div className="font-mono text-sm font-bold text-white mt-1">
+                  {fastestRising.topic_name}
+                </div>
+              </div>
+              <div className="font-mono text-lg font-bold text-[#FF2E93] tabular-nums">
+                {fastestRising.growth_rate >= 0
+                  ? `+${fastestRising.growth_rate}%`
+                  : `${fastestRising.growth_rate}%`}
+              </div>
+            </div>
+          )}
+          {volumeLeader && (
+            <div className="p-5 flex items-center justify-between gap-4">
+              <div>
+                <div className="font-mono text-[9px] tracking-[0.26em] text-[#56B4F9] uppercase">
+                  HIGHEST TOTAL VOLUME
+                </div>
+                <div className="font-mono text-sm font-bold text-white mt-1">
+                  {volumeLeader.topic_name}
+                </div>
+              </div>
+              <div className="font-mono text-lg font-bold text-[#56B4F9] tabular-nums">
+                {volumeLeader.post_count} POSTS
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Multi-Topic Temporal Activity SVG Timeline Chart */}
+      {allDates.length > 1 && (
+        <div className="border border-white/15 bg-[#050608] p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+            <div>
+              <h2 className="font-display text-xs tracking-[0.14em] uppercase text-white">
+                TEMPORAL TOPIC ACTIVITY TIMELINE
+              </h2>
+              <p className="font-mono text-[10px] text-zinc-500 mt-0.5">
+                CLICK LEGEND CHIPS TO ISOLATE OR COMPARE TOPIC CURVES
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {topChartTopics.map((t) => {
+                const isHidden = hiddenTopicIds.has(t.topic_id);
+                return (
+                  <button
+                    key={t.topic_id}
+                    onClick={() => toggleTopic(t.topic_id)}
+                    className={`px-2.5 py-1 font-mono text-[9px] tracking-wider uppercase flex items-center gap-1.5 border transition-opacity ${
+                      isHidden
+                        ? "border-white/10 text-zinc-600 opacity-50"
+                        : "border-white/25 text-zinc-200 bg-black"
+                    }`}
+                  >
+                    <span className="w-2 h-2" style={{ backgroundColor: t.color }} />
+                    {t.topic_name.split(":")[0]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="relative w-full overflow-x-auto">
+            <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full min-w-[600px] h-64">
+              {/* Horizontal Grid Lines */}
+              {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
+                const y = padY + (svgH - padY * 2) * (1 - frac);
+                const val = Math.round(maxY * frac);
+                return (
+                  <g key={idx}>
+                    <line
+                      x1={padX}
+                      y1={y}
+                      x2={svgW - padX}
+                      y2={y}
+                      stroke="rgba(255,255,255,0.08)"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={padX - 8}
+                      y={y + 3}
+                      textAnchor="end"
+                      fill="#71717A"
+                      fontSize="9"
+                      fontFamily="monospace"
+                    >
+                      {val}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Polylines for each visible topic */}
+              {topChartTopics
+                .filter((t) => !hiddenTopicIds.has(t.topic_id))
+                .map((t) => {
+                  const dateMap = new Map(t.temporal_volume.map((v) => [v.date, v.count]));
+                  const pts = allDates.map((d, idx) => {
+                    const x =
+                      padX + (idx / Math.max(1, allDates.length - 1)) * (svgW - padX * 2);
+                    const count = dateMap.get(d) || 0;
+                    const y = padY + (svgH - padY * 2) * (1 - count / maxY);
+                    return { x, y, count, date: d };
+                  });
+
+                  const polylineStr = pts.map((p) => `${p.x},${p.y}`).join(" ");
+
+                  return (
+                    <g key={t.topic_id}>
+                      <polyline
+                        fill="none"
+                        stroke={t.color}
+                        strokeWidth={1.8}
+                        points={polylineStr}
+                        strokeOpacity={0.9}
+                      />
+                      {pts.map((p, i) => (
+                        <circle
+                          key={i}
+                          cx={p.x}
+                          cy={p.y}
+                          r={hoverIndex === i ? 4 : 2.2}
+                          fill={t.color}
+                        />
+                      ))}
+                    </g>
+                  );
+                })}
+
+              {/* Interactive Vertical Hover Strips */}
+              {allDates.map((d, idx) => {
+                const x = padX + (idx / Math.max(1, allDates.length - 1)) * (svgW - padX * 2);
+                const sliceW = (svgW - padX * 2) / Math.max(1, allDates.length);
+                return (
+                  <g key={d}>
+                    {hoverIndex === idx && (
+                      <line
+                        x1={x}
+                        y1={padY}
+                        x2={x}
+                        y2={svgH - padY}
+                        stroke="rgba(255,255,255,0.35)"
+                        strokeDasharray="3 3"
+                      />
+                    )}
+                    <rect
+                      x={x - sliceW / 2}
+                      y={padY}
+                      width={sliceW}
+                      height={svgH - padY * 2}
+                      fill="transparent"
+                      onMouseEnter={() => setHoverIndex(idx)}
+                      onMouseLeave={() => setHoverIndex(null)}
+                    />
+                    {(idx % Math.ceil(allDates.length / 8) === 0 ||
+                      idx === allDates.length - 1) && (
+                      <text
+                        x={x}
+                        y={svgH - 6}
+                        textAnchor="middle"
+                        fill="#71717A"
+                        fontSize="9"
+                        fontFamily="monospace"
+                      >
+                        {d}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+
+            {hoverIndex !== null && allDates[hoverIndex] && (
+              <div className="mt-2 p-2.5 bg-black border border-white/15 flex flex-wrap items-center gap-4 font-mono text-[10px]">
+                <span className="text-white font-bold">{allDates[hoverIndex]}</span>
+                {topChartTopics
+                  .filter((t) => !hiddenTopicIds.has(t.topic_id))
+                  .map((t) => {
+                    const cnt =
+                      t.temporal_volume.find((v) => v.date === allDates[hoverIndex])?.count || 0;
+                    return (
+                      <span key={t.topic_id} className="flex items-center gap-1.5 text-zinc-300">
+                        <span className="w-2 h-2" style={{ backgroundColor: t.color }} />
+                        {t.topic_name.split(":")[0]}: <strong className="text-white">{cnt}</strong>
+                      </span>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Topic Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-0 border border-white/15 bg-[#050608]">

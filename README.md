@@ -90,6 +90,9 @@ The platform provides a futuristic, 3D animated command center interface with re
 
 ## 🚀 Quickstart & Installation
 
+- **Frontend**: Next.js 14, React 18, TypeScript, Tailwind CSS (Obsidian `#000000` + Electric Sky Blue `#56B4F9` + Cyber Pink `#FF2E93`), Three.js, React Three Fiber, Drei, Framer Motion, Lucide Icons, local `@fontsource` typography (`Syncopate`, `Space Grotesk`, `JetBrains Mono`)
+- **Workspaces**: Overview, Topic Explorer (2D/3D UMAP + inline re-clustering), Community Explorer, 3D Network Graph, Cluster & Outlier Analysis, Topic-Community Affinity Matrix, Trending Topics (multi-series temporal velocity chart), Dataset Management, ML Experiments Lab, Intelligence Reports (MD/JSON/Print export), Settings & Diagnostics, and Team & Docs.
+
 ### Prerequisites
 - Node.js $\ge 18$ (Tested on Node v24)
 - Python $\ge 3.10$

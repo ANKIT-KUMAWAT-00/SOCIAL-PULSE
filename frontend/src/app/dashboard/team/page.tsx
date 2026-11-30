@@ -30,7 +30,7 @@ export default function TeamPage() {
       {/* Header */}
       <div className="pb-6 border-b border-white/15">
         <div className="font-mono text-[10px] tracking-[0.34em] text-[#56B4F9] uppercase mb-2">
-          09 // CREDENTIALS & METHODOLOGY
+          12 // CREDENTIALS & METHODOLOGY
         </div>
         <h1 className="font-display text-2xl sm:text-3xl tracking-[0.06em] uppercase text-white flex items-center gap-3">
           <Award className="w-6 h-6 text-[#56B4F9]" />
