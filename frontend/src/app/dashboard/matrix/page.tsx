@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Grid3X3, RefreshCw, AlertCircle, Box, Table } from "lucide-react";
+import { Grid3X3, RefreshCw, Box, Table } from "lucide-react";
 import { api } from "@/lib/api";
 import { TopicCommunityMatrixData } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
 import { MatrixBars3D } from "@/components/3d/MatrixBars3D";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
+import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 
 export default function MatrixPage() {
   const { selectedDatasetId } = useDataset();
@@ -38,31 +39,19 @@ export default function MatrixPage() {
   }, [loadMatrix]);
 
   if (loading) {
-    return (
-      <div className="h-full min-h-[400px] flex flex-col items-center justify-center space-y-4 py-24">
-        <div className="w-8 h-8 border-2 border-ion border-t-transparent rounded-full animate-spin" />
-        <p className="font-mono text-xs tracking-[0.25em] uppercase text-content-muted">
-          SYNTHESIZING TOPIC-COMMUNITY AFFINITY MATRIX...
-        </p>
-      </div>
-    );
+    return <LoadingState label="SYNTHESIZING TOPIC-COMMUNITY AFFINITY MATRIX..." />;
   }
 
   if (error || !data) {
+    return <OfflineState title="CROSS-ANALYSIS OFFLINE" message={error} onRetry={loadMatrix} />;
+  }
+
+  if (data.topics.length === 0 || data.communities.length === 0) {
     return (
-      <div className="p-8 bg-surface border border-rose/30 text-center max-w-xl mx-auto my-12 rounded-xl shadow-glass">
-        <AlertCircle className="w-7 h-7 text-rose mx-auto mb-3" />
-        <h3 className="font-display text-sm tracking-[0.15em] uppercase text-content">
-          CROSS-ANALYSIS ERROR
-        </h3>
-        <p className="text-xs text-content-muted mt-2 mb-5">{error || "No matrix data received."}</p>
-        <button
-          onClick={loadMatrix}
-          className="px-5 py-2 border border-ion text-ion hover:bg-ion hover:text-base font-mono text-xs tracking-[0.2em] uppercase transition-colors rounded"
-        >
-          RETRY
-        </button>
-      </div>
+      <EmptyState
+        title="INSUFFICIENT MATRIX DATA"
+        message="Run both Topic Discovery and Community Detection on a dataset to build the affinity matrix."
+      />
     );
   }
 
@@ -141,9 +130,9 @@ export default function MatrixPage() {
         {viewMode === "3d" ? (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-xs tracking-[0.14em] uppercase text-content">
+              <h2 className="font-display text-xs tracking-[0.14em] uppercase text-content">
                 3D AFFINITY FIELD
-              </h3>
+              </h2>
               {hoveredCell && (
                 <div className="px-3 py-1 bg-surface border border-ion rounded text-xs font-mono text-content">
                   <strong className="text-teal">{hoveredCell.commName}</strong> →{" "}
@@ -164,9 +153,9 @@ export default function MatrixPage() {
           <div className="border border-hairline bg-surface/90 rounded-xl p-6 space-y-6 shadow-glass">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-hairline">
               <div>
-                <h3 className="font-display text-sm tracking-[0.12em] uppercase text-content">
+                <h2 className="font-display text-sm tracking-[0.12em] uppercase text-content">
                   AFFINITY HEATMAP
-                </h3>
+                </h2>
                 <p className="font-mono text-[11px] text-content-muted mt-1">
                   Row-normalized share across discovered topics per community (sum = 100%).
                 </p>

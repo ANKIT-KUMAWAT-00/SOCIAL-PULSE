@@ -11,6 +11,7 @@ interface DatasetContextValue {
   setSelectedDatasetId: (id: number | null) => void;
   refreshDatasets: (selectLatest?: boolean) => Promise<void>;
   loadingDatasets: boolean;
+  datasetError: string | null;
 }
 
 const DatasetContext = createContext<DatasetContextValue | undefined>(undefined);
@@ -18,11 +19,13 @@ const DatasetContext = createContext<DatasetContextValue | undefined>(undefined)
 export function DatasetProvider({ children }: { children: React.ReactNode }) {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<number | null>(null);
-  const [loadingDatasets, setLoadingDatasets] = useState(false);
+  const [loadingDatasets, setLoadingDatasets] = useState(true);
+  const [datasetError, setDatasetError] = useState<string | null>(null);
 
   const refreshDatasets = useCallback(async (selectLatest = false) => {
     try {
       setLoadingDatasets(true);
+      setDatasetError(null);
       const data = await api.getDatasets();
       setDatasets(data);
       if (data.length > 0) {
@@ -34,8 +37,9 @@ export function DatasetProvider({ children }: { children: React.ReactNode }) {
       } else {
         setSelectedDatasetId(null);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to load datasets:", err);
+      setDatasetError(err?.message || "Unable to reach backend dataset service.");
     } finally {
       setLoadingDatasets(false);
     }
@@ -56,6 +60,7 @@ export function DatasetProvider({ children }: { children: React.ReactNode }) {
         setSelectedDatasetId,
         refreshDatasets,
         loadingDatasets,
+        datasetError,
       }}
     >
       {children}

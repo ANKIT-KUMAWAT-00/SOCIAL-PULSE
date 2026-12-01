@@ -21,11 +21,12 @@ const HeroSphere = dynamic(
 
 export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [scrollY, setScrollY] = useState(0);
+  const [scrollProgress, setScrollProgress] = useState(0);
 
   useEffect(() => {
     const handleScroll = () => {
-      setScrollY(window.scrollY);
+      const maxScroll = Math.max(window.innerHeight * 0.9, 500);
+      setScrollProgress(Math.min(1, Math.max(0, window.scrollY / maxScroll)));
     };
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
@@ -133,6 +134,7 @@ export default function LandingPage() {
       </AnimatePresence>
 
       {/* Hero Section with Scroll-Driven Camera & Sphere Parallax */}
+      <main>
       <section className="relative min-h-[92vh] flex items-center max-w-[1400px] mx-auto px-6 sm:px-10 py-16">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center w-full">
           {/* Left Hero Narrative */}
@@ -173,29 +175,24 @@ export default function LandingPage() {
               <div>
                 <div className="text-[9px] tracking-wider text-content-muted uppercase">TOPICS DISCOVERED</div>
                 <div className="text-xl font-bold text-content mt-0.5">5-8</div>
-                <div className="text-[8px] text-content-muted/60">HDBSCAN LEAF</div>
+                <div className="text-[9px] text-content-muted">HDBSCAN LEAF</div>
               </div>
               <div>
                 <div className="text-[9px] tracking-wider text-content-muted uppercase">GRAPH ACCURACY</div>
                 <div className="text-xl font-bold text-teal mt-0.5">0.42+</div>
-                <div className="text-[8px] text-content-muted/60">MODULARITY Q</div>
+                <div className="text-[9px] text-content-muted">MODULARITY Q</div>
               </div>
               <div>
                 <div className="text-[9px] tracking-wider text-content-muted uppercase">FRAME BUDGET</div>
                 <div className="text-xl font-bold text-ion mt-0.5">60 FPS</div>
-                <div className="text-[8px] text-content-muted/60">INSTANCED GL</div>
+                <div className="text-[9px] text-content-muted">INSTANCED GL</div>
               </div>
             </div>
           </div>
 
-          {/* Right Hero 3D Scene with Scroll-Driven Perspective Shift */}
-          <div
-            className="lg:col-span-6 h-[480px] sm:h-[600px] relative transition-transform duration-300"
-            style={{
-              transform: `translateY(${Math.min(scrollY * 0.15, 80)}px) scale(${Math.max(0.92, 1 - scrollY * 0.0003)})`,
-            }}
-          >
-            <HeroSphere />
+          {/* Right Hero 3D Scene with Scroll-Driven 3D Camera Path */}
+          <div className="lg:col-span-6 h-[480px] sm:h-[600px] relative">
+            <HeroSphere scrollProgress={scrollProgress} />
           </div>
         </div>
       </section>
@@ -345,6 +342,7 @@ export default function LandingPage() {
           ))}
         </div>
       </section>
+      </main>
 
       {/* Footer */}
       <footer className="border-t border-hairline py-8 px-6 sm:px-10 bg-surface">

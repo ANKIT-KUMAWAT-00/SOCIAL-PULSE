@@ -18,6 +18,7 @@ from app.schemas.community import (
     NetworkGraphResponse
 )
 from app.ml.graph_engine import community_engine
+from app.ml.cross_analyzer import cross_analyzer
 
 router = APIRouter(prefix="/communities", tags=["Communities"])
 
@@ -149,6 +150,18 @@ def run_community_detection(
 
     users = db.query(SocialUser).filter(SocialUser.dataset_id == req.dataset_id).all()
     rels = db.query(UserRelationship).filter(UserRelationship.dataset_id == req.dataset_id).all()
+    topics = db.query(TopicCluster).filter(TopicCluster.dataset_id == req.dataset_id).all()
+    posts = db.query(SocialPost).filter(SocialPost.dataset_id == req.dataset_id).all()
+
+    topic_name_map = {t.cluster_label_id: t.name for t in topics}
+    post_dicts_for_comm = [
+        {
+            "user_id_str": p.user_id_str,
+            "topic_cluster_id": p.topic_cluster_id,
+            "topic_name": topic_name_map.get(p.topic_cluster_id, "General") if p.topic_cluster_id is not None else "General"
+        }
+        for p in posts
+    ]
 
     user_dicts = [
         {
@@ -169,13 +182,42 @@ def run_community_detection(
         for r in rels
     ]
 
-    res = community_engine.run_community_pipeline(user_dicts, rel_dicts, resolution=req.resolution)
+    res = community_engine.run_community_pipeline(
+        user_dicts,
+        rel_dicts,
+        resolution=req.resolution,
+        post_dicts=post_dicts_for_comm
+    )
+
+    # Compute top_discussed_topics via CrossAnalyzer
+    user_community_map = {n["id"]: n["community_id"] for n in res["nodes"]}
+    user_briefs = [
+        {"user_id_str": u.user_id_str, "community_id": user_community_map.get(u.user_id_str)}
+        for u in users
+    ]
+    topic_summaries = [
+        {
+            "cluster_label_id": t.cluster_label_id,
+            "name": t.name,
+            "color": t.color,
+            "is_outlier": t.cluster_label_id == -1,
+        }
+        for t in topics
+    ]
+    cross_res = cross_analyzer.analyze_topic_community_relationships(
+        user_briefs, post_dicts_for_comm, topic_summaries, res["communities"]
+    )
+    comm_topics_map = {
+        c["id"]: c.get("top_discussed_topics", [])
+        for c in cross_res.get("communities", [])
+    }
 
     # Replace communities
     db.query(Community).filter(Community.dataset_id == req.dataset_id).delete()
 
     created_comms = []
     for c in res["communities"]:
+        c_topics = comm_topics_map.get(c["community_label_id"], [])
         c_obj = Community(
             dataset_id=req.dataset_id,
             community_label_id=c["community_label_id"],
@@ -183,7 +225,7 @@ def run_community_detection(
             member_count=c["member_count"],
             internal_density=c["internal_density"],
             modularity_contribution=c["modularity_contribution"],
-            top_discussed_topics=[],
+            top_discussed_topics=c_topics,
             color=c["color"]
         )
         db.add(c_obj)
@@ -213,7 +255,7 @@ def run_community_detection(
             member_count=c.member_count,
             internal_density=c.internal_density,
             modularity_contribution=c.modularity_contribution,
-            top_discussed_topics=[],
+            top_discussed_topics=c.top_discussed_topics or [],
             color=c.color
         )
         for c in created_comms

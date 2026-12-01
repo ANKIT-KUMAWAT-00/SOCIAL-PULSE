@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useMemo, useEffect } from "react";
+import React, { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Html } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
@@ -17,12 +17,26 @@ interface NetworkGraph3DProps {
   initialCommunityFilter?: number | null;
 }
 
-// Module-level scratch objects to ensure ZERO allocations in useFrame
+// Module-level scratch objects: ZERO allocations inside useFrame
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
-const _vecCam = new THREE.Vector3();
+const _mid = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+
+interface EdgeSegmentMeta {
+  edgeIdx: number;
+  srcId: string;
+  tgtId: string;
+  srcComm: number;
+  tgtComm: number;
+  mid: THREE.Vector3;
+  quat: THREE.Quaternion;
+  len: number;
+  baseColor: THREE.Color;
+}
 
 function GraphWorld({
   nodes,
@@ -33,6 +47,7 @@ function GraphWorld({
   setHoveredNodeId,
   selectedNode,
   setSelectedNode,
+  resetSignal,
 }: {
   nodes: NetworkNode[];
   edges: NetworkEdge[];
@@ -42,20 +57,21 @@ function GraphWorld({
   setHoveredNodeId: (id: string | null) => void;
   selectedNode: NetworkNode | null;
   setSelectedNode: (node: NetworkNode | null) => void;
+  resetSignal: number;
 }) {
   const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null!);
   const instancedNodesRef = useRef<THREE.InstancedMesh>(null!);
-  const pulsesPointsRef = useRef<THREE.Points>(null!);
+  const instancedEdgesRef = useRef<THREE.InstancedMesh>(null!);
+  const instancedPulsesRef = useRef<THREE.InstancedMesh>(null!);
+  const labelDivRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const targetCamPos = useRef<THREE.Vector3 | null>(null);
   const targetControlTarget = useRef<THREE.Vector3 | null>(null);
 
-  // Quick lookup maps
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
-  const nodeIndexMap = useMemo(() => new Map(nodes.map((n, i) => [n.id, i])), [nodes]);
 
-  // Adjacency graph for hover neighbour highlighting
+  // Adjacency graph for neighbor hover highlighting
   const adjacency = useMemo(() => {
     const adj = new Map<string, Set<string>>();
     nodes.forEach((n) => adj.set(n.id, new Set()));
@@ -66,18 +82,33 @@ function GraphWorld({
     return adj;
   }, [nodes, edges]);
 
-  // Top N nodes by PageRank for clean, non-cluttered distance-faded labels
+  // Top N nodes by PageRank for clean distance-faded labels
   const topPageRankNodes = useMemo(() => {
     return [...nodes]
       .sort((a, b) => (b.pagerank || 0) - (a.pagerank || 0))
-      .slice(0, 10);
+      .slice(0, 10)
+      .map((node) => ({
+        node,
+        worldPos: new THREE.Vector3(node.x * 0.45, node.y * 0.45 + 0.7, node.z * 0.45),
+      }));
   }, [nodes]);
 
-  // Curved edges & pulse geometries
-  const { edgePositions, edgeColors, pulseCurves, pulsePositions, pulseColors } = useMemo(() => {
-    const coords: number[] = [];
-    const cols: number[] = [];
-    const pulses: { curve: THREE.CatmullRomCurve3; speed: number; offset: number; color: THREE.Color }[] = [];
+  // Curved instanced edge segments & animated flow pulses
+  const { edgeSegments, pulseCurves } = useMemo(() => {
+    const segs: EdgeSegmentMeta[] = [];
+    const pulses: {
+      curve: THREE.CatmullRomCurve3;
+      speed: number;
+      offset: number;
+      color: THREE.Color;
+      srcId: string;
+      tgtId: string;
+      srcComm: number;
+      tgtComm: number;
+    }[] = [];
+
+    // Cap subdivisions adaptively for high edge counts while preserving curves
+    const stepsPerEdge = edges.length > 600 ? 3 : 5;
 
     edges.forEach((e, idx) => {
       const src = nodeMap.get(e.source);
@@ -86,72 +117,61 @@ function GraphWorld({
 
       const p1 = new THREE.Vector3(src.x * 0.45, src.y * 0.45, src.z * 0.45);
       const p2 = new THREE.Vector3(tgt.x * 0.45, tgt.y * 0.45, tgt.z * 0.45);
-
-      // Arc midpoint
       const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
       const dist = p1.distanceTo(p2);
-      mid.addScalar(dist * 0.08); // Slight organic curve
+      // Curve arc perpendicular-upward lift
+      mid.y += dist * 0.14;
 
       const curve = new THREE.CatmullRomCurve3([p1, mid, p2]);
-      const pts = curve.getPoints(8);
-
+      const pts = curve.getPoints(stepsPerEdge);
       const c1 = new THREE.Color(src.color);
       const c2 = new THREE.Color(tgt.color);
 
       for (let i = 0; i < pts.length - 1; i++) {
-        coords.push(pts[i].x, pts[i].y, pts[i].z);
-        coords.push(pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
+        const a = pts[i];
+        const b = pts[i + 1];
+        const segMid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const len = Math.max(0.001, dir.length());
+        const quat = new THREE.Quaternion().setFromUnitVectors(_up, dir.normalize());
+        const baseColor = c1.clone().lerp(c2, i / pts.length);
 
-        const t = i / pts.length;
-        const rc = c1.r * (1 - t) + c2.r * t;
-        const gc = c1.g * (1 - t) + c2.g * t;
-        const bc = c1.b * (1 - t) + c2.b * t;
-        cols.push(rc, gc, bc);
-        cols.push(rc, gc, bc);
+        segs.push({
+          edgeIdx: idx,
+          srcId: src.id,
+          tgtId: tgt.id,
+          srcComm: src.community_id,
+          tgtComm: tgt.community_id,
+          mid: segMid,
+          quat,
+          len,
+          baseColor,
+        });
       }
 
-      if (pulses.length < 50 && (idx % 2 === 0)) {
+      if (pulses.length < 70 && idx % 2 === 0) {
         pulses.push({
           curve,
-          speed: 0.2 + (idx % 5) * 0.05,
-          offset: (idx % 11) / 11,
+          speed: 0.22 + (idx % 6) * 0.04,
+          offset: (idx % 13) / 13,
           color: src.community_id === tgt.community_id ? c1 : new THREE.Color("#E8EEF6"),
+          srcId: src.id,
+          tgtId: tgt.id,
+          srcComm: src.community_id,
+          tgtComm: tgt.community_id,
         });
       }
     });
 
-    const pPos = new Float32Array(pulses.length * 3);
-    const pCol = new Float32Array(pulses.length * 3);
-    pulses.forEach((pulse, i) => {
-      const p = pulse.curve.getPoint(pulse.offset);
-      pPos[i * 3] = p.x;
-      pPos[i * 3 + 1] = p.y;
-      pPos[i * 3 + 2] = p.z;
-      pCol[i * 3] = pulse.color.r;
-      pCol[i * 3 + 1] = pulse.color.g;
-      pCol[i * 3 + 2] = pulse.color.b;
-    });
+    return { edgeSegments: segs, pulseCurves: pulses };
+  }, [edges, nodeMap]);
 
-    return {
-      edgePositions: new Float32Array(coords),
-      edgeColors: new Float32Array(cols),
-      pulseCurves: pulses,
-      pulsePositions: pPos,
-      pulseColors: pCol,
-    };
-  }, [nodes, edges, nodeMap]);
-
-  // Translucent community volumes
+  // Translucent community hull volumes
   const communityHulls = useMemo(() => {
-    const groups = new Map<number, { count: number; center: THREE.Vector3; color: string; maxDist: number }>();
+    const groups = new Map<number, { count: number; center: THREE.Vector3; color: string }>();
     nodes.forEach((n) => {
       if (!groups.has(n.community_id)) {
-        groups.set(n.community_id, {
-          count: 0,
-          center: new THREE.Vector3(),
-          color: n.color,
-          maxDist: 0,
-        });
+        groups.set(n.community_id, { count: 0, center: new THREE.Vector3(), color: n.color });
       }
       const g = groups.get(n.community_id)!;
       g.count++;
@@ -172,7 +192,7 @@ function GraphWorld({
         result.push({
           id: cid,
           center: g.center,
-          radius: Math.max(3.0, maxD * 1.15),
+          radius: Math.max(3.0, maxD * 1.12),
           color: g.color,
         });
       }
@@ -180,53 +200,107 @@ function GraphWorld({
     return result;
   }, [nodes]);
 
-  // Initialize and update instanced nodes matrices and colors
+  // Reset camera when resetSignal increments
   useEffect(() => {
-    if (!instancedNodesRef.current) return;
-    const mesh = instancedNodesRef.current;
+    if (resetSignal > 0) {
+      targetCamPos.current = new THREE.Vector3(0, 8, 38);
+      targetControlTarget.current = new THREE.Vector3(0, 0, 0);
+    }
+  }, [resetSignal]);
 
+  // Update instanced nodes + curved instanced edges on filter / hover / search changes
+  useEffect(() => {
     const hoveredNeighbors = hoveredNodeId ? adjacency.get(hoveredNodeId) : null;
 
-    nodes.forEach((node, i) => {
-      // Position
-      _dummy.position.set(node.x * 0.45, node.y * 0.45, node.z * 0.45);
+    if (instancedNodesRef.current) {
+      const mesh = instancedNodesRef.current;
+      nodes.forEach((node, i) => {
+        _dummy.position.set(node.x * 0.45, node.y * 0.45, node.z * 0.45);
+        _dummy.rotation.set(0, 0, 0);
+        const pr = node.pagerank || 0.01;
+        const baseScale = 0.28 + Math.min(pr * 16, 1.4);
+        _dummy.scale.set(baseScale, baseScale, baseScale);
+        _dummy.updateMatrix();
+        mesh.setMatrixAt(i, _dummy.matrix);
 
-      // Scale sized by PageRank
-      const pr = node.pagerank || 0.01;
-      const baseScale = 0.28 + Math.min(pr * 16, 1.4);
-      _dummy.scale.set(baseScale, baseScale, baseScale);
-      _dummy.updateMatrix();
-      mesh.setMatrixAt(i, _dummy.matrix);
+        _color.set(node.color);
+        const isFilteredOut = selectedCommunity !== null && node.community_id !== selectedCommunity;
+        const isSearchMatch =
+          !searchQuery ||
+          node.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          node.id.toLowerCase().includes(searchQuery.toLowerCase());
 
-      // Color with hover neighbour logic
-      _color.set(node.color);
-
-      const isFilteredOut = selectedCommunity !== null && node.community_id !== selectedCommunity;
-      const isSearchMatch =
-        !searchQuery ||
-        node.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        node.id.toLowerCase().includes(searchQuery.toLowerCase());
-
-      if (isFilteredOut || !isSearchMatch) {
-        _color.multiplyScalar(0.08);
-      } else if (hoveredNodeId) {
-        const isSelf = node.id === hoveredNodeId;
-        const isNeighbor = hoveredNeighbors?.has(node.id);
-        if (!isSelf && !isNeighbor) {
-          _color.multiplyScalar(0.18);
-        } else if (isSelf) {
-          _color.addScalar(0.2);
+        if (isFilteredOut || !isSearchMatch) {
+          _color.multiplyScalar(0.08);
+        } else if (hoveredNodeId) {
+          const isSelf = node.id === hoveredNodeId;
+          const isNeighbor = hoveredNeighbors?.has(node.id);
+          if (!isSelf && !isNeighbor) {
+            _color.multiplyScalar(0.15);
+          } else if (isSelf) {
+            _color.addScalar(0.22);
+          }
         }
-      }
+        mesh.setColorAt(i, _color);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
 
-      mesh.setColorAt(i, _color);
-    });
+    if (instancedEdgesRef.current) {
+      const edgeMesh = instancedEdgesRef.current;
+      edgeSegments.forEach((seg, i) => {
+        const commMatch =
+          selectedCommunity === null ||
+          (seg.srcComm === selectedCommunity && seg.tgtComm === selectedCommunity);
+        const isIncident = hoveredNodeId
+          ? seg.srcId === hoveredNodeId || seg.tgtId === hoveredNodeId
+          : false;
 
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [nodes, selectedCommunity, searchQuery, hoveredNodeId, adjacency]);
+        const thickness = isIncident ? 0.065 : commMatch ? 0.032 : 0.015;
+        _dummy.position.copy(seg.mid);
+        _dummy.quaternion.copy(seg.quat);
+        _dummy.scale.set(thickness, seg.len, thickness);
+        _dummy.updateMatrix();
+        edgeMesh.setMatrixAt(i, _dummy.matrix);
 
-  // Click flies camera to node with damping
+        _color.copy(seg.baseColor);
+        if (!commMatch) {
+          _color.multiplyScalar(0.06);
+        } else if (hoveredNodeId) {
+          if (isIncident) {
+            _color.lerp(new THREE.Color("#E8EEF6"), 0.4);
+          } else {
+            _color.multiplyScalar(0.1);
+          }
+        } else {
+          _color.multiplyScalar(0.42);
+        }
+        edgeMesh.setColorAt(i, _color);
+      });
+      edgeMesh.instanceMatrix.needsUpdate = true;
+      if (edgeMesh.instanceColor) edgeMesh.instanceColor.needsUpdate = true;
+    }
+
+    if (instancedPulsesRef.current) {
+      const pulseMesh = instancedPulsesRef.current;
+      pulseCurves.forEach((p, i) => {
+        _color.copy(p.color);
+        const commMatch =
+          selectedCommunity === null ||
+          (p.srcComm === selectedCommunity && p.tgtComm === selectedCommunity);
+        if (!commMatch) {
+          _color.multiplyScalar(0.08);
+        } else if (hoveredNodeId && p.srcId !== hoveredNodeId && p.tgtId !== hoveredNodeId) {
+          _color.multiplyScalar(0.12);
+        }
+        pulseMesh.setColorAt(i, _color);
+      });
+      if (pulseMesh.instanceColor) pulseMesh.instanceColor.needsUpdate = true;
+    }
+  }, [nodes, edgeSegments, pulseCurves, selectedCommunity, searchQuery, hoveredNodeId, adjacency]);
+
+  // Click flies camera smoothly to node with damping
   const handleNodeClick = (e: any) => {
     e.stopPropagation();
     const instanceId = e.instanceId;
@@ -236,7 +310,7 @@ function GraphWorld({
 
       const nodePos = new THREE.Vector3(node.x * 0.45, node.y * 0.45, node.z * 0.45);
       targetControlTarget.current = nodePos;
-      targetCamPos.current = nodePos.clone().add(new THREE.Vector3(0, 2, 8));
+      targetCamPos.current = nodePos.clone().add(new THREE.Vector3(0, 2.2, 8.5));
     }
   };
 
@@ -245,29 +319,39 @@ function GraphWorld({
 
     // Damped camera fly-to
     if (targetCamPos.current && targetControlTarget.current && controlsRef.current) {
-      camera.position.lerp(targetCamPos.current, 0.06);
-      controlsRef.current.target.lerp(targetControlTarget.current, 0.06);
+      const alpha = Math.min(1, delta * 4.5);
+      camera.position.lerp(targetCamPos.current, alpha);
+      controlsRef.current.target.lerp(targetControlTarget.current, alpha);
 
-      if (camera.position.distanceTo(targetCamPos.current) < 0.1) {
+      if (camera.position.distanceTo(targetCamPos.current) < 0.08) {
         targetCamPos.current = null;
         targetControlTarget.current = null;
       }
     }
 
-    // Animate edge data pulses without allocations
-    if (pulsesPointsRef.current) {
-      const attr = pulsesPointsRef.current.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
+    // Distance-based opacity fade on Top-N PageRank HTML labels (zero React state updates)
+    for (let i = 0; i < topPageRankNodes.length; i++) {
+      const el = labelDivRefs.current[i];
+      if (!el) continue;
+      const dist = camera.position.distanceTo(topPageRankNodes[i].worldPos);
+      // Fade from opacity 1 at d<=18 down to 0.15 at d>=65
+      const opacity = Math.max(0.15, Math.min(1.0, 1.0 - (dist - 18) / 47));
+      el.style.opacity = opacity.toFixed(2);
+    }
 
+    // Animate flow pulses along curved edge trajectories without allocations
+    if (instancedPulsesRef.current && pulseCurves.length > 0) {
       for (let i = 0; i < pulseCurves.length; i++) {
         const pulse = pulseCurves[i];
         const progress = (pulse.offset + t * pulse.speed) % 1.0;
         pulse.curve.getPoint(progress, _vecA);
-        arr[i * 3] = _vecA.x;
-        arr[i * 3 + 1] = _vecA.y;
-        arr[i * 3 + 2] = _vecA.z;
+        _dummy.position.copy(_vecA);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.setScalar(0.11);
+        _dummy.updateMatrix();
+        instancedPulsesRef.current.setMatrixAt(i, _dummy.matrix);
       }
-      attr.needsUpdate = true;
+      instancedPulsesRef.current.instanceMatrix.needsUpdate = true;
     }
   });
 
@@ -290,7 +374,7 @@ function GraphWorld({
             <meshPhysicalMaterial
               color={hull.color}
               transparent
-              opacity={isDimmed ? 0.01 : 0.05}
+              opacity={isDimmed ? 0.01 : 0.055}
               roughness={0.7}
               metalness={0.1}
               depthWrite={false}
@@ -300,7 +384,7 @@ function GraphWorld({
         );
       })}
 
-      {/* Instanced Mesh Nodes */}
+      {/* Instanced Mesh Nodes sized by PageRank with Physical Clearcoat */}
       <instancedMesh
         ref={instancedNodesRef}
         args={[undefined, undefined, nodes.length]}
@@ -316,62 +400,45 @@ function GraphWorld({
       >
         <sphereGeometry args={[1, 20, 20]} />
         <meshPhysicalMaterial
-          roughness={0.3}
-          metalness={0.15}
-          clearcoat={0.7}
-          clearcoatRoughness={0.25}
+          roughness={0.28}
+          metalness={0.16}
+          clearcoat={0.75}
+          clearcoatRoughness={0.22}
         />
       </instancedMesh>
 
       {/* Curved Instanced Edges */}
-      <lineSegments>
-        <bufferGeometry>
-          <bufferAttribute
-            attach="attributes-position"
-            count={edgePositions.length / 3}
-            array={edgePositions}
-            itemSize={3}
-          />
-          <bufferAttribute
-            attach="attributes-color"
-            count={edgeColors.length / 3}
-            array={edgeColors}
-            itemSize={3}
-          />
-        </bufferGeometry>
-        <lineBasicMaterial vertexColors transparent opacity={0.25} />
-      </lineSegments>
+      {edgeSegments.length > 0 && (
+        <instancedMesh ref={instancedEdgesRef} args={[undefined, undefined, edgeSegments.length]}>
+          <cylinderGeometry args={[1, 1, 1, 5]} />
+          <meshBasicMaterial transparent opacity={0.55} />
+        </instancedMesh>
+      )}
 
-      {/* Edge Data Pulse Points */}
-      <points ref={pulsesPointsRef}>
-        <bufferGeometry>
-          <bufferAttribute
-            attach="attributes-position"
-            count={pulsePositions.length / 3}
-            array={pulsePositions}
-            itemSize={3}
-          />
-          <bufferAttribute
-            attach="attributes-color"
-            count={pulseColors.length / 3}
-            array={pulseColors}
-            itemSize={3}
-          />
-        </bufferGeometry>
-        <pointsMaterial size={0.22} vertexColors transparent opacity={0.92} />
-      </points>
+      {/* Animated Edge Flow Pulses */}
+      {pulseCurves.length > 0 && (
+        <instancedMesh ref={instancedPulsesRef} args={[undefined, undefined, pulseCurves.length]}>
+          <sphereGeometry args={[1, 8, 8]} />
+          <meshBasicMaterial />
+        </instancedMesh>
+      )}
 
-      {/* Top PageRank Labels only — faded by distance */}
-      {topPageRankNodes.map((node) => (
+      {/* Top PageRank Labels only — faded smoothly by distance */}
+      {topPageRankNodes.map((item, idx) => (
         <Html
-          key={node.id}
-          position={[node.x * 0.45, node.y * 0.45 + 0.6, node.z * 0.45]}
+          key={item.node.id}
+          position={item.worldPos}
           center
           distanceFactor={18}
         >
-          <div className="pointer-events-none select-none px-2 py-0.5 bg-surface/85 border border-hairline rounded backdrop-blur-sm whitespace-nowrap shadow-glass">
+          <div
+            ref={(el) => {
+              labelDivRefs.current[idx] = el;
+            }}
+            className="pointer-events-none select-none px-2 py-0.5 bg-surface/85 border border-hairline rounded backdrop-blur-sm whitespace-nowrap shadow-glass transition-opacity duration-150"
+          >
             <span className="font-mono text-[9px] text-content font-medium">
-              @{node.username}
+              @{item.node.username}
             </span>
           </div>
         </Html>
@@ -392,26 +459,43 @@ export function NetworkGraph3D({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<NetworkNode | null>(null);
   const [view2D, setView2D] = useState(false);
+  const [resetSignal, setResetSignal] = useState(0);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  const handleSelect = (n: NetworkNode | null) => {
-    setSelectedNode(n);
-    if (onSelectNode) onSelectNode(n);
-  };
+  const handleSelect = useCallback(
+    (n: NetworkNode | null) => {
+      setSelectedNode(n);
+      if (onSelectNode) onSelectNode(n);
+    },
+    [onSelectNode]
+  );
 
-  const activeNode = selectedNode || (hoveredNodeId ? nodes.find((n) => n.id === hoveredNodeId) : null);
+  // Esc clears node focus
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        handleSelect(null);
+        setResetSignal((c) => c + 1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleSelect]);
+
+  const activeNode =
+    selectedNode || (hoveredNodeId ? nodes.find((n) => n.id === hoveredNodeId) : null);
 
   return (
     <div className="w-full h-full relative overflow-hidden bg-base font-sans rounded-xl border border-hairline">
       {/* Top Floating Controls Bar */}
       <div className="absolute top-4 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
-          {/* Search Input */}
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              aria-label="Search actor username"
               placeholder="SEARCH ACTOR..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -419,13 +503,24 @@ export function NetworkGraph3D({
             />
           </div>
 
-          {/* 2D/3D Toggle */}
           <button
             onClick={() => setView2D(!view2D)}
             className="px-3 py-1.5 bg-surface/90 border border-hairline hover:border-ion rounded font-mono text-[10px] tracking-[0.16em] uppercase text-content-muted hover:text-content flex items-center gap-1.5 backdrop-blur-md transition-colors"
           >
             {view2D ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
             <span>{view2D ? "3D VIEW" : "2D FLAT"}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              handleSelect(null);
+              setResetSignal((c) => c + 1);
+            }}
+            aria-label="Reset camera view"
+            title="Reset camera view"
+            className="px-2.5 py-1.5 bg-surface/90 border border-hairline hover:border-ion rounded font-mono text-[10px] uppercase text-content-muted hover:text-content flex items-center gap-1 backdrop-blur-md transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -451,7 +546,7 @@ export function NetworkGraph3D({
               }
               className={`px-2 py-1 font-mono text-[9px] tracking-[0.16em] uppercase rounded transition-colors flex items-center gap-1.5 border ${
                 selectedCommunity === c.community_label_id
-                  ? "bg-surface-raised border-ion text-content"
+                  ? "bg-raised border-ion text-content"
                   : "border-transparent text-content-muted hover:text-content"
               }`}
             >
@@ -468,6 +563,7 @@ export function NetworkGraph3D({
           className="w-full h-full cursor-grab active:cursor-grabbing"
           camera={{ position: [0, 8, 38], fov: 45 }}
           background="#07090D"
+          shadowY={-14}
         >
           <GraphWorld
             nodes={nodes}
@@ -478,12 +574,17 @@ export function NetworkGraph3D({
             setHoveredNodeId={setHoveredNodeId}
             selectedNode={selectedNode}
             setSelectedNode={handleSelect}
+            resetSignal={resetSignal}
           />
         </SceneShell>
       ) : (
-        /* 2D Flat View Fallback */
         <div className="w-full h-full flex items-center justify-center p-8 bg-surface">
-          <svg className="w-full h-full max-w-3xl max-h-[600px]" viewBox="-50 -50 100 100">
+          <svg
+            className="w-full h-full max-w-3xl max-h-[600px]"
+            viewBox="-50 -50 100 100"
+            role="img"
+            aria-label="2D social network graph projection"
+          >
             {edges.map((e, idx) => {
               const src = nodeMap.get(e.source);
               const tgt = nodeMap.get(e.target);
@@ -514,7 +615,7 @@ export function NetworkGraph3D({
                   r={2 + (n.pagerank || 0) * 25}
                   fill={n.color}
                   fillOpacity={match ? 0.95 : 0.15}
-                  className="cursor-pointer hover:stroke-white hover:stroke-1"
+                  className="cursor-pointer hover:stroke-content hover:stroke-1"
                   onClick={() => handleSelect(n)}
                 />
               );
@@ -578,7 +679,7 @@ export function NetworkGraph3D({
 
       {/* Controls Hint Overlay */}
       <div className="absolute bottom-4 right-4 z-10 text-[9px] font-mono tracking-[0.2em] uppercase text-content-muted bg-surface/90 px-3 py-1.5 border border-hairline rounded pointer-events-none backdrop-blur-md">
-        CLICK NODE TO FLY-TO // ORBIT & ZOOM // ESC TO CLEAR
+        CLICK NODE TO FLY-TO // HOVER NEIGHBOURS // ESC TO RESET
       </div>
     </div>
   );

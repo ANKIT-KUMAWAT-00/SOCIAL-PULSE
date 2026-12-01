@@ -2,11 +2,12 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { Users, Network, Search, ArrowUpRight, AlertCircle, Tag } from "lucide-react";
+import { Users, Network, Search, ArrowUpRight, Tag } from "lucide-react";
 import { api } from "@/lib/api";
 import { NetworkGraphData, Community, NetworkNode } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
+import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 
 export default function CommunityExplorerPage() {
   const { selectedDatasetId } = useDataset();
@@ -56,31 +57,19 @@ export default function CommunityExplorerPage() {
   );
 
   if (loading) {
-    return (
-      <div className="h-full min-h-[400px] flex flex-col items-center justify-center space-y-4 py-24">
-        <div className="w-8 h-8 border-2 border-rose border-t-transparent rounded-full animate-spin" />
-        <p className="font-mono text-xs tracking-[0.25em] uppercase text-content-muted">
-          COMPUTING LOUVAIN MODULARITY & CENTRALITIES...
-        </p>
-      </div>
-    );
+    return <LoadingState label="COMPUTING LOUVAIN MODULARITY & CENTRALITIES..." />;
   }
 
   if (error || !data) {
+    return <OfflineState title="COMMUNITY ENGINE OFFLINE" message={error} onRetry={loadGraphData} />;
+  }
+
+  if (data.num_nodes === 0) {
     return (
-      <div className="p-8 bg-surface border border-rose/30 text-center max-w-xl mx-auto my-12 rounded-xl shadow-glass">
-        <AlertCircle className="w-7 h-7 text-rose mx-auto mb-3" />
-        <h3 className="font-display text-sm tracking-[0.15em] uppercase text-content">
-          COMMUNITY ENGINE ERROR
-        </h3>
-        <p className="text-xs text-content-muted mt-2 mb-5">{error || "No data received."}</p>
-        <button
-          onClick={loadGraphData}
-          className="px-5 py-2 border border-ion text-ion hover:bg-ion hover:text-base font-mono text-xs tracking-[0.2em] uppercase transition-colors rounded"
-        >
-          RETRY
-        </button>
-      </div>
+      <EmptyState
+        title="NO COMMUNITY NODES"
+        message="This dataset contains no social interaction graph nodes."
+      />
     );
   }
 
@@ -194,9 +183,9 @@ export default function CommunityExplorerPage() {
         <AnimatedItem className="lg:col-span-8 p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-hairline">
             <div>
-              <h3 className="font-mono font-bold text-content text-sm uppercase tracking-wider">
+              <h2 className="font-mono font-bold text-content text-sm uppercase tracking-wider">
                 {selectedCommunity?.name || "COMMUNITY MEMBERS"}
-              </h3>
+              </h2>
               <p className="font-mono text-[11px] text-content-muted mt-1">
                 INTERNAL DENSITY:{" "}
                 <strong className="text-ion">{selectedCommunity?.internal_density}</strong> //
@@ -272,9 +261,9 @@ export default function CommunityExplorerPage() {
                   {selectedUser.username.charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <h4 className="font-mono font-bold text-content text-sm">
+                  <h2 className="font-mono font-bold text-content text-sm">
                     @{selectedUser.username}
-                  </h4>
+                  </h2>
                   <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-ion mt-0.5">
                     {selectedUser.community_name}
                   </div>
@@ -282,9 +271,9 @@ export default function CommunityExplorerPage() {
               </div>
 
               <div className="space-y-3">
-                <h5 className="font-mono text-[9px] tracking-[0.28em] uppercase text-content-muted">
+                <h3 className="font-mono text-[9px] tracking-[0.28em] uppercase text-content-muted">
                   CENTRALITY RANKINGS
-                </h5>
+                </h3>
                 <div className="space-y-2.5 text-xs font-mono tabular-nums">
                   <div className="flex justify-between items-center py-1 border-b border-hairline">
                     <span className="text-content-muted">PageRank Influence</span>

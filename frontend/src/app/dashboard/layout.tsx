@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from "framer-motion";
 import {
   LayoutDashboard,
   Layers,
@@ -44,6 +45,7 @@ const NAV_ITEMS = [
 function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const shouldReduceMotion = useReducedMotion();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [quickJump, setQuickJump] = useState("");
@@ -54,6 +56,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     setSelectedDatasetId,
     refreshDatasets,
     loadingDatasets,
+    datasetError,
   } = useDataset();
 
   const handleQuickJump = (e: React.FormEvent) => {
@@ -82,13 +85,14 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
       {/* Left Architectural Sidebar */}
       <aside
+        aria-label="Dashboard Navigation"
         className={`fixed lg:static inset-y-0 left-0 flex flex-col border-r border-hairline bg-surface/95 backdrop-blur-md transition-all duration-300 z-50 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         } ${collapsed ? "lg:w-16" : "w-64"}`}
       >
         {/* Brand Header */}
         <div className="h-16 flex items-center justify-between px-4 border-b border-hairline">
-          <Link href="/" className="flex items-center gap-2 overflow-hidden">
+          <Link href="/" className="flex items-center gap-2 overflow-hidden rounded">
             {!collapsed ? (
               <div className="leading-none">
                 <div className="font-display font-bold text-xs tracking-[0.2em]">
@@ -122,7 +126,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
           <button
             onClick={() => setMobileOpen(false)}
-            className="lg:hidden w-6 h-6 text-content-muted hover:text-content flex items-center justify-center"
+            className="lg:hidden w-6 h-6 text-content-muted hover:text-content flex items-center justify-center rounded"
             aria-label="Close sidebar"
           >
             <X className="w-4 h-4" />
@@ -133,16 +137,19 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         {!collapsed && (
           <div className="p-3 border-b border-hairline bg-base/50">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="font-mono text-[9px] tracking-[0.2em] uppercase text-content-muted flex items-center gap-1.5">
+              <label
+                htmlFor="global-dataset-select"
+                className="font-mono text-[9px] tracking-[0.2em] uppercase text-content-muted flex items-center gap-1.5"
+              >
                 <FolderOpen className="w-3 h-3 text-ion" />
                 ACTIVE DATASET
-              </span>
+              </label>
               <button
                 onClick={() => refreshDatasets()}
                 disabled={loadingDatasets}
                 title="Refresh dataset list"
                 aria-label="Refresh dataset list"
-                className="text-content-muted hover:text-ion transition-colors p-0.5"
+                className="text-content-muted hover:text-ion transition-colors p-0.5 rounded"
               >
                 <RefreshCw
                   className={`w-3 h-3 ${loadingDatasets ? "animate-spin text-ion" : ""}`}
@@ -150,6 +157,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <select
+              id="global-dataset-select"
               value={selectedDatasetId ?? ""}
               onChange={(e) => {
                 const val = e.target.value ? Number(e.target.value) : null;
@@ -157,67 +165,87 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
               }}
               className="w-full bg-surface border border-hairline text-content text-xs font-mono px-2 py-1.5 rounded focus:outline-none focus:border-ion truncate"
             >
-              {datasets.map((ds) => (
-                <option key={ds.id} value={ds.id} className="bg-surface text-content">
-                  {ds.name} ({ds.num_posts}p)
+              {datasets.length === 0 ? (
+                <option value="" className="bg-surface text-content-muted">
+                  {loadingDatasets ? "Loading..." : datasetError ? "API Offline" : "No datasets"}
                 </option>
-              ))}
+              ) : (
+                datasets.map((ds) => (
+                  <option key={ds.id} value={ds.id} className="bg-surface text-content">
+                    {ds.name} ({ds.num_posts}p)
+                  </option>
+                ))
+              )}
             </select>
           </div>
         )}
 
-        {/* Navigation Items */}
-        <nav className="flex-1 overflow-y-auto p-2 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              item.href === "/dashboard"
-                ? pathname === "/dashboard"
-                : pathname.startsWith(item.href);
+        {/* Navigation Items with Shared-Layout Active Indicator */}
+        <LayoutGroup id="dashboard-sidebar-nav">
+          <nav className="flex-1 overflow-y-auto p-2 space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive =
+                item.href === "/dashboard"
+                  ? pathname === "/dashboard"
+                  : pathname.startsWith(item.href);
 
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-3 px-3 py-2 border transition-all rounded ${
-                  isActive
-                    ? "border-ion/50 bg-raised text-content shadow-sm"
-                    : "border-transparent text-content-muted hover:text-content hover:bg-surface-raised/40 hover:border-hairline"
-                }`}
-                title={collapsed ? item.label : undefined}
-              >
-                <Icon
-                  className={`w-4 h-4 min-w-4 ${
-                    isActive ? "text-ion" : "text-content-muted"
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileOpen(false)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`relative flex items-center gap-3 px-3 py-2 border transition-colors rounded ${
+                    isActive
+                      ? "border-ion/50 text-content"
+                      : "border-transparent text-content-muted hover:text-content hover:bg-raised/40 hover:border-hairline"
                   }`}
-                />
-                {!collapsed && (
-                  <div className="flex items-center justify-between w-full">
-                    <span className="font-mono text-[11px] tracking-[0.12em] uppercase">
-                      {item.label}
-                    </span>
-                    <span
-                      className={`font-mono text-[9px] ${
-                        isActive ? "text-rose" : "text-content-muted/60"
-                      }`}
-                    >
-                      {item.code}
-                    </span>
-                  </div>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
+                  title={collapsed ? item.label : undefined}
+                >
+                  {isActive && (
+                    <motion.div
+                      layoutId={shouldReduceMotion ? undefined : "activeNavBg"}
+                      transition={{ type: "spring", stiffness: 360, damping: 32 }}
+                      className="absolute inset-0 bg-raised rounded -z-10 shadow-sm"
+                    />
+                  )}
+                  <Icon
+                    className={`w-4 h-4 min-w-4 ${
+                      isActive ? "text-ion" : "text-content-muted"
+                    }`}
+                  />
+                  {!collapsed && (
+                    <div className="flex items-center justify-between w-full">
+                      <span className="font-mono text-[11px] tracking-[0.12em] uppercase">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`font-mono text-[9px] ${
+                          isActive ? "text-rose" : "text-content-muted/70"
+                        }`}
+                      >
+                        {item.code}
+                      </span>
+                    </div>
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
+        </LayoutGroup>
 
         {/* Engine Status Footer */}
         <div className="p-4 border-t border-hairline bg-surface">
           {!collapsed ? (
             <div className="space-y-1">
               <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.2em] uppercase text-ion">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal animate-pulse" />
-                <span>ENGINE ONLINE</span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    datasetError ? "bg-rose" : "bg-teal animate-pulse"
+                  }`}
+                />
+                <span>{datasetError ? "ENGINE OFFLINE" : "ENGINE ONLINE"}</span>
               </div>
               <div className="font-mono text-[9px] tracking-[0.16em] text-content-muted uppercase">
                 FASTAPI • UMAP • LOUVAIN
@@ -225,8 +253,10 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             </div>
           ) : (
             <div
-              className="w-1.5 h-1.5 rounded-full bg-teal mx-auto"
-              title="Backend Online"
+              className={`w-1.5 h-1.5 rounded-full mx-auto ${
+                datasetError ? "bg-rose" : "bg-teal"
+              }`}
+              title={datasetError ? "Backend Offline" : "Backend Online"}
             />
           )}
         </div>
@@ -235,12 +265,12 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       {/* Main Analytical Shell */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-base">
         {/* Top Bar */}
-        <header className="h-16 border-b border-hairline bg-surface/80 backdrop-blur-md px-6 flex items-center justify-between z-20">
+        <header className="h-16 border-b border-hairline bg-surface/80 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
               className="lg:hidden p-1.5 border border-hairline text-content-muted hover:text-content rounded"
-              aria-label="Open menu"
+              aria-label="Open navigation menu"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -248,8 +278,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             <span className="font-mono text-[10px] tracking-[0.25em] uppercase text-content-muted hidden sm:inline">
               DATASET //
             </span>
-            <span className="font-mono text-xs text-content truncate max-w-[200px] sm:max-w-xs font-medium">
-              {selectedDataset?.name || "LOADING..."}
+            <span className="font-mono text-xs text-content truncate max-w-[160px] sm:max-w-xs font-medium">
+              {selectedDataset?.name || (loadingDatasets ? "LOADING..." : datasetError ? "API OFFLINE" : "NO DATASET")}
             </span>
             {selectedDataset && (
               <span
@@ -270,10 +300,11 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
               <Search className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                aria-label="Quick jump to dashboard view"
                 placeholder="JUMP TO VIEW..."
                 value={quickJump}
                 onChange={(e) => setQuickJump(e.target.value)}
-                className="bg-raised border border-hairline pl-8 pr-3 py-1.5 font-mono text-[10px] tracking-[0.15em] text-content placeholder-content-muted/60 focus:outline-none focus:border-ion w-48 transition-colors rounded"
+                className="bg-raised border border-hairline pl-8 pr-3 py-1.5 font-mono text-[10px] tracking-[0.15em] text-content placeholder-content-muted/70 focus:outline-none focus:border-ion w-48 transition-colors rounded"
               />
             </form>
 
@@ -293,8 +324,21 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Main Scrollable Viewport */}
-        <main className="flex-1 overflow-y-auto p-6 md:p-8 bg-base">{children}</main>
+        {/* Main Scrollable Viewport with Shared Route Transitions */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 bg-base">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={pathname}
+              initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={shouldReduceMotion ? undefined : { opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="h-full"
+            >
+              {children}
+            </motion.div>
+          </AnimatePresence>
+        </main>
       </div>
     </div>
   );

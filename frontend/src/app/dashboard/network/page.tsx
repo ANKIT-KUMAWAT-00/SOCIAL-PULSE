@@ -2,11 +2,12 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
-import { Network, RefreshCw, AlertCircle, Share2, Users, Compass } from "lucide-react";
+import { Network, RefreshCw, Share2, Users, Compass } from "lucide-react";
 import { api } from "@/lib/api";
 import { NetworkGraphData, NetworkNode } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
+import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 
 const NetworkGraph3D = dynamic(
   () => import("@/components/3d/NetworkGraph3D").then((m) => m.NetworkGraph3D),
@@ -48,31 +49,19 @@ export default function NetworkPage() {
   }, [loadGraph]);
 
   if (loading) {
-    return (
-      <div className="h-full min-h-[400px] flex flex-col items-center justify-center space-y-4 py-24">
-        <div className="w-8 h-8 border-2 border-ion border-t-transparent rounded-full animate-spin" />
-        <p className="font-mono text-xs tracking-[0.25em] uppercase text-content-muted">
-          SYNTHESIZING TOPOLOGICAL NETWORK MANIFOLD...
-        </p>
-      </div>
-    );
+    return <LoadingState label="SYNTHESIZING TOPOLOGICAL NETWORK MANIFOLD..." />;
   }
 
   if (error || !data) {
+    return <OfflineState title="NETWORK TOPOLOGY OFFLINE" message={error} onRetry={loadGraph} />;
+  }
+
+  if (data.num_nodes === 0) {
     return (
-      <div className="p-8 bg-surface border border-rose/30 text-center max-w-xl mx-auto my-12 rounded-xl shadow-glass">
-        <AlertCircle className="w-7 h-7 text-rose mx-auto mb-3" />
-        <h3 className="font-display text-sm tracking-[0.15em] uppercase text-content">
-          NETWORK TOPOLOGY ERROR
-        </h3>
-        <p className="text-xs text-content-muted mt-2 mb-5">{error || "No network data received."}</p>
-        <button
-          onClick={loadGraph}
-          className="px-5 py-2 border border-ion text-ion hover:bg-ion hover:text-base font-mono text-xs tracking-[0.2em] uppercase transition-colors rounded"
-        >
-          RETRY
-        </button>
-      </div>
+      <EmptyState
+        title="EMPTY NETWORK GRAPH"
+        message="Select or ingest a dataset containing user relationships to render the 3D topology."
+      />
     );
   }
 

@@ -18,6 +18,7 @@ import { useDataset } from "@/context/DatasetContext";
 import { TiltCard } from "@/components/ui/TiltCard";
 import { CountUp } from "@/components/ui/CountUp";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
+import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 
 export default function OverviewPage() {
   const { selectedDatasetId } = useDataset();
@@ -43,31 +44,19 @@ export default function OverviewPage() {
   }, [loadOverview]);
 
   if (loading) {
-    return (
-      <div className="h-full min-h-[400px] flex flex-col items-center justify-center space-y-4 py-24">
-        <div className="w-8 h-8 border-2 border-ion border-t-transparent rounded-full animate-spin" />
-        <p className="font-mono text-xs tracking-[0.25em] uppercase text-content-muted">
-          CALIBRATING TELEMETRY FEED...
-        </p>
-      </div>
-    );
+    return <LoadingState label="CALIBRATING TELEMETRY FEED..." />;
   }
 
   if (error || !metrics) {
+    return <OfflineState title="CONNECTION OFFLINE" message={error} onRetry={loadOverview} />;
+  }
+
+  if (metrics.total_posts === 0) {
     return (
-      <div className="p-8 bg-surface border border-rose/30 text-center max-w-xl mx-auto my-12 rounded-xl shadow-glass">
-        <AlertTriangle className="w-7 h-7 text-rose mx-auto mb-3" />
-        <h3 className="font-display text-sm tracking-[0.15em] uppercase text-content">
-          CONNECTION OFFLINE
-        </h3>
-        <p className="text-xs text-content-muted mt-2 mb-5">{error || "No data received."}</p>
-        <button
-          onClick={loadOverview}
-          className="px-5 py-2 border border-ion text-ion hover:bg-ion hover:text-base font-mono text-xs tracking-[0.2em] uppercase transition-colors rounded"
-        >
-          RETRY CONNECTION
-        </button>
-      </div>
+      <EmptyState
+        title="NO TELEMETRY RECORDED"
+        message="Upload a dataset or generate a synthetic cohort to view analytical telemetry."
+      />
     );
   }
 
@@ -170,7 +159,7 @@ export default function OverviewPage() {
                     suffix={kpi.suffix ?? ""}
                   />
                 </div>
-                <div className="font-mono text-[9px] text-content-muted/70 tracking-wider truncate">
+                <div className="font-mono text-[9px] text-content-muted tracking-wider truncate">
                   {kpi.sub}
                 </div>
               </TiltCard>
@@ -189,9 +178,9 @@ export default function OverviewPage() {
                 <div className="font-mono text-[9px] tracking-[0.28em] text-content-muted uppercase mb-0.5">
                   SEMANTIC SPECTRUM
                 </div>
-                <h3 className="font-display text-xs tracking-[0.12em] uppercase text-content">
+                <h2 className="font-display text-xs tracking-[0.12em] uppercase text-content">
                   TOPIC CLUSTER DENSITY
-                </h3>
+                </h2>
               </div>
               <Link
                 href="/dashboard/topics"
@@ -235,9 +224,9 @@ export default function OverviewPage() {
                 <div className="font-mono text-[9px] tracking-[0.28em] text-content-muted uppercase mb-0.5">
                   TOPOLOGICAL STRUCTURE
                 </div>
-                <h3 className="font-display text-xs tracking-[0.12em] uppercase text-content">
+                <h2 className="font-display text-xs tracking-[0.12em] uppercase text-content">
                   COMMUNITY COHORT SIZE
-                </h3>
+                </h2>
               </div>
               <Link
                 href="/dashboard/communities"
@@ -282,9 +271,9 @@ export default function OverviewPage() {
               <div className="font-mono text-[9px] tracking-[0.28em] text-content-muted uppercase mb-1">
                 EMPIRICAL METRICS
               </div>
-              <h3 className="font-display text-sm tracking-[0.1em] uppercase text-content">
+              <h2 className="font-display text-sm tracking-[0.1em] uppercase text-content">
                 ALGORITHM PERFORMANCE COMPARISON
-              </h3>
+              </h2>
             </div>
             <Link
               href="/dashboard/experiments"
@@ -348,9 +337,9 @@ export default function OverviewPage() {
             <div className="font-mono text-[9px] tracking-[0.28em] text-content-muted uppercase mb-1">
               CORPUS STREAM
             </div>
-            <h3 className="font-display text-sm tracking-[0.1em] uppercase text-content">
+            <h2 className="font-display text-sm tracking-[0.1em] uppercase text-content">
               RECENT ANALYZED POSTS
-            </h3>
+            </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

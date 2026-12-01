@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { FileBarChart, Download, Printer, AlertCircle, CheckCircle2 } from "lucide-react";
+import { FileBarChart, Download, Printer, CheckCircle2 } from "lucide-react";
 import { api } from "@/lib/api";
 import {
   OverviewMetrics,
@@ -9,6 +9,9 @@ import {
   MLExperiment,
 } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
+import { CountUp } from "@/components/ui/CountUp";
+import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
+import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 
 export default function ReportsPage() {
   const { selectedDatasetId } = useDataset();
@@ -108,47 +111,41 @@ export default function ReportsPage() {
   };
 
   if (loading) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center space-y-4 py-24">
-        <div className="w-8 h-8 border-2 border-[#56B4F9] border-t-transparent rounded-full animate-spin" />
-        <p className="font-mono text-xs tracking-[0.25em] uppercase text-zinc-500">
-          COMPILING STRUCTURED INTELLIGENCE REPORT...
-        </p>
-      </div>
-    );
+    return <LoadingState label="COMPILING STRUCTURED INTELLIGENCE REPORT..." />;
   }
 
   if (error || !overview || !matrix) {
     return (
-      <div className="p-8 bg-[#050608] border border-[#FF2E93]/40 text-center max-w-xl mx-auto my-12">
-        <AlertCircle className="w-7 h-7 text-[#FF2E93] mx-auto mb-3" />
-        <h3 className="font-display text-sm tracking-[0.15em] uppercase text-white">
-          REPORT GENERATION ERROR
-        </h3>
-        <p className="text-xs text-zinc-400 mt-2 mb-5">{error || "Unable to compile report."}</p>
-        <button
-          onClick={loadReportData}
-          className="px-5 py-2 border border-[#56B4F9] text-[#56B4F9] hover:bg-[#56B4F9] hover:text-black font-mono text-xs tracking-[0.2em] uppercase transition-colors"
-        >
-          RETRY
-        </button>
-      </div>
+      <OfflineState
+        title="REPORT SERVICE OFFLINE"
+        message={error || "Unable to compile report."}
+        onRetry={loadReportData}
+      />
+    );
+  }
+
+  if (overview.total_posts === 0) {
+    return (
+      <EmptyState
+        title="NO REPORT TELEMETRY"
+        message="This dataset has no processed posts to compile into a report."
+      />
     );
   }
 
   return (
-    <div className="space-y-8 max-w-5xl mx-auto">
+    <PageTransition className="space-y-8 max-w-5xl mx-auto">
       {/* Header + Export Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-white/15">
+      <AnimatedItem className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-hairline">
         <div>
-          <div className="font-mono text-[10px] tracking-[0.34em] text-[#FF2E93] uppercase mb-2">
+          <div className="font-mono text-[10px] tracking-[0.34em] text-rose uppercase mb-2">
             10 // EXECUTIVE BRIEFING
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl tracking-[0.06em] uppercase text-white flex items-center gap-3">
-            <FileBarChart className="w-6 h-6 text-[#FF2E93]" />
+          <h1 className="font-display text-2xl sm:text-3xl tracking-[0.06em] uppercase text-content flex items-center gap-3">
+            <FileBarChart className="w-6 h-6 text-rose" />
             <span>ANALYTICAL REPORTS</span>
           </h1>
-          <p className="text-xs text-zinc-400 mt-1.5 font-mono">
+          <p className="text-xs text-content-muted mt-1.5 font-mono">
             EXPORT REPRODUCIBLE MARKDOWN & JSON BRIEFINGS DIRECTLY FROM LIVE BACKEND RESULTS
           </p>
         </div>
@@ -156,140 +153,142 @@ export default function ReportsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportMarkdown}
-            className="px-4 py-2 bg-[#56B4F9] hover:bg-[#7CC8FF] text-black font-mono font-bold text-[10px] tracking-[0.2em] uppercase flex items-center gap-1.5 transition-colors"
+            className="px-4 py-2 bg-ion hover:bg-ion-light text-base font-mono font-bold text-[10px] tracking-[0.2em] uppercase flex items-center gap-1.5 transition-colors rounded shadow-sm"
           >
             <Download className="w-3.5 h-3.5" />
             <span>EXPORT .MD</span>
           </button>
           <button
             onClick={exportJSON}
-            className="px-4 py-2 border border-[#FF2E93] text-[#FF2E93] hover:bg-[#FF2E93] hover:text-white font-mono font-bold text-[10px] tracking-[0.2em] uppercase flex items-center gap-1.5 transition-colors"
+            className="px-4 py-2 border border-rose text-rose hover:bg-rose hover:text-base font-mono font-bold text-[10px] tracking-[0.2em] uppercase flex items-center gap-1.5 transition-colors rounded"
           >
             <Download className="w-3.5 h-3.5" />
             <span>EXPORT .JSON</span>
           </button>
           <button
             onClick={() => window.print()}
-            className="px-4 py-2 border border-white/15 text-zinc-300 hover:border-white hover:text-white font-mono text-[10px] tracking-[0.2em] uppercase flex items-center gap-1.5 transition-colors"
+            className="px-4 py-2 border border-hairline text-content-muted hover:border-ion hover:text-content font-mono text-[10px] tracking-[0.2em] uppercase flex items-center gap-1.5 transition-colors rounded"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>PRINT</span>
           </button>
         </div>
-      </div>
+      </AnimatedItem>
 
       {/* Report Body */}
-      <div className="border border-white/15 bg-[#050608] p-8 space-y-8">
-        {/* Provenance Disclosure Banner */}
-        <div className="p-4 bg-black border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 font-mono text-xs text-white">
-            <CheckCircle2 className="w-4 h-4 text-[#56B4F9]" />
-            <span>DATASET: {overview.dataset_name}</span>
+      <AnimatedItem>
+        <div className="glass-panel rounded-xl p-6 sm:p-8 space-y-8">
+          {/* Provenance Disclosure Banner */}
+          <div className="p-4 bg-raised/70 border border-hairline rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 font-mono text-xs text-content">
+              <CheckCircle2 className="w-4 h-4 text-teal" />
+              <span>DATASET: {overview.dataset_name}</span>
+            </div>
+            <span
+              className={`font-mono text-[10px] tracking-[0.22em] uppercase px-2.5 py-1 border rounded ${
+                overview.is_synthetic
+                  ? "border-rose/40 text-rose bg-rose/5"
+                  : "border-ion/40 text-ion bg-ion/5"
+              }`}
+            >
+              {overview.is_synthetic
+                ? "SYNTHETIC TEST DATA — NOT REAL-WORLD OBSERVATIONS"
+                : "USER-PROVIDED DATASET"}
+            </span>
           </div>
-          <span
-            className={`font-mono text-[10px] tracking-[0.22em] uppercase px-2.5 py-1 border ${
-              overview.is_synthetic
-                ? "border-[#FF2E93]/50 text-[#FF2E93]"
-                : "border-[#56B4F9]/50 text-[#56B4F9]"
-            }`}
-          >
-            {overview.is_synthetic
-              ? "SYNTHETIC TEST DATA — NOT REAL-WORLD OBSERVATIONS"
-              : "USER-PROVIDED DATASET"}
-          </span>
-        </div>
 
-        {/* Summary Metrics Table */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 border border-white/15 divide-y sm:divide-y-0 sm:divide-x divide-white/15 bg-black">
-          <div className="p-4">
-            <div className="font-mono text-[9px] tracking-[0.24em] text-zinc-500">POSTS</div>
-            <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
-              {overview.total_posts}
+          {/* Summary Metrics Table */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 border border-hairline divide-y sm:divide-y-0 sm:divide-x divide-hairline bg-raised/70 rounded-lg overflow-hidden">
+            <div className="p-4">
+              <div className="font-mono text-[9px] tracking-[0.24em] text-content-muted">POSTS</div>
+              <div className="font-mono text-xl font-bold text-content mt-1 tabular-nums">
+                <CountUp value={overview.total_posts} />
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="font-mono text-[9px] tracking-[0.24em] text-content-muted">USERS / EDGES</div>
+              <div className="font-mono text-xl font-bold text-ion mt-1 tabular-nums">
+                {overview.total_users} / {overview.total_connections}
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="font-mono text-[9px] tracking-[0.24em] text-content-muted">
+                TOPICS / COMMUNITIES
+              </div>
+              <div className="font-mono text-xl font-bold text-rose mt-1 tabular-nums">
+                {overview.discovered_topics} / {overview.discovered_communities}
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="font-mono text-[9px] tracking-[0.24em] text-content-muted">
+                MODULARITY (Q)
+              </div>
+              <div className="font-mono text-xl font-bold text-teal mt-1 tabular-nums">
+                <CountUp value={overview.modularity_score} decimals={3} />
+              </div>
             </div>
           </div>
-          <div className="p-4">
-            <div className="font-mono text-[9px] tracking-[0.24em] text-zinc-500">USERS / EDGES</div>
-            <div className="font-mono text-xl font-bold text-[#56B4F9] mt-1 tabular-nums">
-              {overview.total_users} / {overview.total_connections}
-            </div>
-          </div>
-          <div className="p-4">
-            <div className="font-mono text-[9px] tracking-[0.24em] text-zinc-500">
-              TOPICS / COMMUNITIES
-            </div>
-            <div className="font-mono text-xl font-bold text-[#FF2E93] mt-1 tabular-nums">
-              {overview.discovered_topics} / {overview.discovered_communities}
-            </div>
-          </div>
-          <div className="p-4">
-            <div className="font-mono text-[9px] tracking-[0.24em] text-zinc-500">
-              MODULARITY (Q)
-            </div>
-            <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
-              {overview.modularity_score}
-            </div>
-          </div>
-        </div>
 
-        {/* Findings */}
-        <div className="space-y-4">
-          <h3 className="font-display text-xs tracking-[0.16em] uppercase text-[#56B4F9]">
-            CROSS-PIPELINE TOPIC-COMMUNITY FINDINGS
-          </h3>
-          <ul className="space-y-2.5">
-            {matrix.insights.map((ins, i) => (
-              <li
-                key={i}
-                className="p-3.5 bg-black border border-white/10 text-xs text-zinc-300 flex items-start gap-2.5"
-              >
-                <span className="font-mono text-[#FF2E93]">0{i + 1}</span>
-                <span>{ins}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        {/* Topic Breakdown */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-white/10">
-          <div className="space-y-3">
-            <h4 className="font-mono text-[10px] tracking-[0.24em] uppercase text-zinc-400">
-              TOPIC DISTRIBUTION
-            </h4>
-            <div className="space-y-2">
-              {overview.topic_distribution.map((t) => (
-                <div
-                  key={t.id}
-                  className="flex justify-between text-xs font-mono py-1.5 border-b border-white/5"
+          {/* Findings */}
+          <div className="space-y-4">
+            <h2 className="font-display text-xs tracking-[0.16em] uppercase text-ion">
+              CROSS-PIPELINE TOPIC-COMMUNITY FINDINGS
+            </h2>
+            <ul className="space-y-2.5">
+              {matrix.insights.map((ins, i) => (
+                <li
+                  key={i}
+                  className="p-3.5 bg-raised/70 border border-hairline rounded-lg text-xs text-content/90 flex items-start gap-2.5"
                 >
-                  <span className="text-zinc-300 truncate pr-2">{t.name}</span>
-                  <span className="text-[#56B4F9] tabular-nums whitespace-nowrap">
-                    {t.count} ({t.percentage}%)
-                  </span>
-                </div>
+                  <span className="font-mono text-rose">0{i + 1}</span>
+                  <span>{ins}</span>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
 
-          <div className="space-y-3">
-            <h4 className="font-mono text-[10px] tracking-[0.24em] uppercase text-zinc-400">
-              COMMUNITY PARTITIONS
-            </h4>
-            <div className="space-y-2">
-              {overview.community_distribution.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex justify-between text-xs font-mono py-1.5 border-b border-white/5"
-                >
-                  <span className="text-zinc-300 truncate pr-2">{c.name}</span>
-                  <span className="text-[#FF2E93] tabular-nums whitespace-nowrap">
-                    {c.count} users (d={c.density})
-                  </span>
-                </div>
-              ))}
+          {/* Topic Breakdown */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-hairline">
+            <div className="space-y-3">
+              <h3 className="font-mono text-[10px] tracking-[0.24em] uppercase text-content-muted">
+                TOPIC DISTRIBUTION
+              </h3>
+              <div className="space-y-2">
+                {overview.topic_distribution.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex justify-between text-xs font-mono py-1.5 border-b border-hairline/50"
+                  >
+                    <span className="text-content/90 truncate pr-2">{t.name}</span>
+                    <span className="text-ion tabular-nums whitespace-nowrap">
+                      {t.count} ({t.percentage}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="font-mono text-[10px] tracking-[0.24em] uppercase text-content-muted">
+                COMMUNITY PARTITIONS
+              </h3>
+              <div className="space-y-2">
+                {overview.community_distribution.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex justify-between text-xs font-mono py-1.5 border-b border-hairline/50"
+                  >
+                    <span className="text-content/90 truncate pr-2">{c.name}</span>
+                    <span className="text-rose tabular-nums whitespace-nowrap">
+                      {c.count} users (d={c.density})
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </div>
+      </AnimatedItem>
+    </PageTransition>
   );
 }

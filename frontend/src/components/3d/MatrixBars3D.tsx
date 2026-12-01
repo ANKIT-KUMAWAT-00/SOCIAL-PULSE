@@ -199,6 +199,7 @@ export function MatrixBars3D({
         className="w-full h-full cursor-grab active:cursor-grabbing"
         camera={{ position: [18, 16, 24], fov: 42 }}
         background="#07090D"
+        shadowY={-0.02}
       >
         <BarField
           topics={topics}

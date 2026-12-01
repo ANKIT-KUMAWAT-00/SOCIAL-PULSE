@@ -130,10 +130,10 @@ class TopicEngine:
         if algorithm == "hdbscan":
             # Scale min_cluster_size: aim for 5-10% of dataset, floor at 5, ceil at 30
             min_c_size = max(5, min(30, max(min_cluster_size, n_samples // 20)))
-            # Use leaf selection for fewer, larger clusters
+            # Use leaf selection for fewer, balanced clusters with controlled noise
             clusterer = hdbscan.HDBSCAN(
                 min_cluster_size=min_c_size,
-                min_samples=max(3, min_c_size // 3),
+                min_samples=max(2, min(4, min_c_size // 4)),
                 metric="euclidean",
                 cluster_selection_method="leaf",
                 cluster_selection_epsilon=0.0,
