@@ -25,7 +25,24 @@ class TrendingTopicItem(BaseModel):
     post_count: int
     growth_rate: float
     top_keywords: List[str]
-    temporal_volume: List[Dict[str, Any]] # e.g. [{"date": "2026-11-01", "count": 12}, ...]
+    temporal_volume: List[Dict[str, Any]] # e.g. [{"date": "Nov 01", "count": 12}, ...]
+    # Detailed trend analytics
+    momentum_status: str = "STEADY"
+    trending_score: float = 0.0
+    early_window_count: int = 0
+    recent_window_count: int = 0
+    early_window_label: str = ""
+    recent_window_label: str = ""
+    total_likes: int = 0
+    total_comments: int = 0
+    total_shares: int = 0
+    engagement_score: int = 0
+    avg_engagement: float = 0.0
+    unique_authors: int = 0
+    peak_date: str = ""
+    peak_count: int = 0
+    top_communities: List[Dict[str, Any]] = []
+    top_posts: List[Dict[str, Any]] = []
 
 class TrendingTopicsResponse(BaseModel):
     dataset_id: int

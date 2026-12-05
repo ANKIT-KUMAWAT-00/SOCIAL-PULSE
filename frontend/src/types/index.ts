@@ -160,6 +160,37 @@ export interface TrendingTopicItem {
     date: string;
     count: number;
   }[];
+  // Optional detailed trend breakdowns
+  momentum_status?: "SURGING" | "RISING" | "STEADY" | "COOLING" | string;
+  trending_score?: number;
+  early_window_count?: number;
+  recent_window_count?: number;
+  early_window_label?: string;
+  recent_window_label?: string;
+  total_likes?: number;
+  total_comments?: number;
+  total_shares?: number;
+  engagement_score?: number;
+  avg_engagement?: number;
+  unique_authors?: number;
+  peak_date?: string;
+  peak_count?: number;
+  top_communities?: {
+    community_id: number;
+    name: string;
+    color: string;
+    count: number;
+    share_pct: number;
+  }[];
+  top_posts?: {
+    post_id: string;
+    author: string;
+    text: string;
+    likes: number;
+    comments: number;
+    shares: number;
+    date: string;
+  }[];
 }
 
 export interface TopicCommunityMatrixData {

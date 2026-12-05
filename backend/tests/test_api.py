@@ -183,3 +183,18 @@ def test_network_nodes_have_non_general_primary_topic():
     assert len(nodes_with_topic) > 0, (
         f"All nodes have primary_topic='General'. Expected resolved topic names."
     )
+
+
+def test_trending_topics_detailed_metrics():
+    """Verify /api/analytics/trending returns chronological timelines and detailed breakdown fields."""
+    res = client.get("/api/analytics/trending")
+    assert res.status_code == 200
+    data = res.json()
+    topics = data["trending_topics"]
+    assert len(topics) > 0
+    first = topics[0]
+    assert first["momentum_status"] in {"SURGING", "RISING", "STEADY", "COOLING"}
+    assert "early_window_count" in first and "recent_window_count" in first
+    assert first["engagement_score"] >= 0
+    assert len(first["top_posts"]) > 0
+    assert len(first["top_communities"]) > 0
