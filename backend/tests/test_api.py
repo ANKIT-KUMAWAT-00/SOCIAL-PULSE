@@ -215,5 +215,43 @@ def test_post_detail_endpoint():
     assert len(detail["text"]) > 0
     assert "topic_name" in detail
     assert "community_name" in detail
+    assert isinstance(detail.get("article_blocks"), list)
+    assert isinstance(detail.get("reading_time_min"), int)
 
     assert client.get("/api/analytics/post-detail?post_id=nonexistent_999&dataset_id=1").status_code == 404
+
+
+def test_article_reader_extracts_blocks():
+    """Verify parse_html_article extracts editorial headings, linked paragraphs, images, quotes, and code."""
+    from app.utils.article_reader import parse_html_article
+
+    sample_html = """
+    <html>
+      <head>
+        <meta name="author" content="Jane Doe" />
+        <meta property="og:description" content="Lead research summary here." />
+      </head>
+      <body>
+        <nav><a href="/home">Ignore nav link</a></nav>
+        <article>
+          <h1>Deep Discovery in Code</h1>
+          <p>Since launching in September, we saw <a href="/updates">major progress</a> across distributed systems.</p>
+          <figure>
+            <img src="/assets/screenshot.png" alt="Terminal benchmark" />
+            <figcaption>Figure 1: Live benchmark trace</figcaption>
+          </figure>
+          <blockquote>An unexpected finding emerged during nightly verification.</blockquote>
+          <pre>patch: A8333726 -> EA8F1198</pre>
+        </article>
+      </body>
+    </html>
+    """
+    parsed = parse_html_article(sample_html, base_url="https://example.org/posts/discovery")
+    assert parsed["article_author"] == "Jane Doe"
+    assert parsed["source_domain"] == "example.org"
+    types = [b["type"] for b in parsed["blocks"]]
+    assert types == ["heading", "paragraph", "image", "quote", "code"]
+    para = parsed["blocks"][1]
+    assert any(seg.get("href") == "https://example.org/updates" for seg in para["segments"])
+    assert parsed["blocks"][2]["src"] == "https://example.org/assets/screenshot.png"
+    assert parsed["blocks"][2]["caption"] == "Figure 1: Live benchmark trace"

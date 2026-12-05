@@ -228,6 +228,19 @@ export interface MLExperiment {
   created_at: string;
 }
 
+export interface ArticleParagraphSegment {
+  text: string;
+  href?: string | null;
+}
+
+export type ArticleBlock =
+  | { type: "heading"; level: 2 | 3; text: string }
+  | { type: "paragraph"; segments: ArticleParagraphSegment[] }
+  | { type: "quote"; text: string }
+  | { type: "code"; text: string }
+  | { type: "list"; items: string[] }
+  | { type: "image"; src: string; alt: string; caption?: string };
+
 export interface PostDetail {
   post_id: string;
   dataset_id: number;
@@ -250,6 +263,12 @@ export interface PostDetail {
   description: string | null;
   source_url: string | null;
   discussion_url: string | null;
+  article_author?: string | null;
+  article_published?: string | null;
+  source_domain?: string | null;
+  hero_image?: string | null;
+  reading_time_min?: number;
+  article_blocks?: ArticleBlock[];
   replies: {
     id: string;
     author: string;

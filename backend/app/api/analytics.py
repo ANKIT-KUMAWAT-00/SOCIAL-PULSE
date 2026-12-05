@@ -1,5 +1,3 @@
-import html as html_lib
-import re
 from collections import defaultdict, Counter
 from datetime import timedelta
 from typing import Optional
@@ -24,6 +22,7 @@ from app.schemas.analytics import (
 )
 from app.ml.cross_analyzer import cross_analyzer
 from app.utils.live_ingestion import _strip_html
+from app.utils.article_reader import fetch_article_reader_data, parse_html_article
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
@@ -372,34 +371,6 @@ def get_topic_community_matrix(
     )
 
 
-_META_DESC_RE = re.compile(
-    r'<meta[^>]+(?:name=["\']description["\']|property=["\']og:description["\'])[^>]+content=["\']([^"\']+)["\']',
-    re.IGNORECASE,
-)
-_META_DESC_REV_RE = re.compile(
-    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:name=["\']description["\']|property=["\']og:description["\'])',
-    re.IGNORECASE,
-)
-
-
-async def _fetch_article_meta_description(url: str) -> Optional[str]:
-    if not url or not url.startswith(("http://", "https://")):
-        return None
-    try:
-        async with httpx.AsyncClient(timeout=2.5, follow_redirects=True) as client:
-            resp = await client.get(url, headers={"User-Agent": "SocialPulse/1.0"})
-            if resp.status_code != 200 or "text/html" not in resp.headers.get("content-type", ""):
-                return None
-            head_chunk = resp.text[:32000]
-            m = _META_DESC_RE.search(head_chunk) or _META_DESC_REV_RE.search(head_chunk)
-            if m:
-                desc = html_lib.unescape(m.group(1)).strip()
-                return re.sub(r"\s+", " ", desc)
-    except Exception:
-        return None
-    return None
-
-
 @router.get("/post-detail", response_model=PostDetailResponse)
 async def get_post_detail(
     post_id: str = Query(...),
@@ -474,12 +445,19 @@ async def get_post_detail(
     description: Optional[str] = None
     source_url: Optional[str] = None
     discussion_url: Optional[str] = None
+    article_author: Optional[str] = None
+    article_published: Optional[str] = None
+    source_domain: Optional[str] = None
+    hero_image: Optional[str] = None
+    reading_time_min: int = 0
+    article_blocks: list = []
     replies = []
 
-    # Enrich live Hacker News stories/comments with full thread context & article description
+    # Enrich live Hacker News stories/comments with full thread context & article reader content
     if post.post_id_str.startswith("hn_"):
         hn_id = post.post_id_str[3:]
         discussion_url = f"https://news.ycombinator.com/item?id={hn_id}"
+        story_html: Optional[str] = None
         try:
             async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
                 r = await client.get(f"https://hn.algolia.com/api/v1/items/{hn_id}")
@@ -498,11 +476,13 @@ async def get_post_detail(
                             s_item = sr.json()
                             story_title = s_item.get("title") or story_title
                             source_url = s_item.get("url") or source_url
-                            story_body = _strip_html(s_item.get("text"))
+                            story_html = s_item.get("text")
+                            story_body = _strip_html(story_html)
                             if story_body:
                                 description = story_body
 
                     if raw_body and item_type == "story":
+                        story_html = item.get("text")
                         description = raw_body
 
                     for child in (item.get("children") or [])[:5]:
@@ -518,8 +498,25 @@ async def get_post_detail(
         except Exception:
             pass
 
-        if not description and source_url:
-            description = await _fetch_article_meta_description(source_url)
+        if source_url:
+            reader = await fetch_article_reader_data(source_url)
+            if not description:
+                description = reader.get("description")
+            if not story_title:
+                story_title = reader.get("article_title")
+            article_author = reader.get("article_author")
+            article_published = reader.get("article_published")
+            source_domain = reader.get("source_domain")
+            hero_image = reader.get("hero_image")
+            reading_time_min = reader.get("reading_time_min") or 0
+            article_blocks = reader.get("blocks") or []
+
+        if not article_blocks and story_html:
+            parsed_self = parse_html_article(f"<article>{story_html}</article>", base_url=discussion_url)
+            article_blocks = parsed_self.get("blocks") or []
+            reading_time_min = parsed_self.get("reading_time_min") or 0
+            if not source_domain:
+                source_domain = "news.ycombinator.com"
 
     return PostDetailResponse(
         post_id=post.post_id_str,
@@ -543,6 +540,12 @@ async def get_post_detail(
         description=description,
         source_url=source_url,
         discussion_url=discussion_url,
+        article_author=article_author,
+        article_published=article_published,
+        source_domain=source_domain,
+        hero_image=hero_image,
+        reading_time_min=reading_time_min,
+        article_blocks=article_blocks,
         replies=replies,
         related_posts=related_posts,
     )

@@ -78,5 +78,11 @@ class PostDetailResponse(BaseModel):
     description: Optional[str] = None
     source_url: Optional[str] = None
     discussion_url: Optional[str] = None
+    article_author: Optional[str] = None
+    article_published: Optional[str] = None
+    source_domain: Optional[str] = None
+    hero_image: Optional[str] = None
+    reading_time_min: int = 0
+    article_blocks: List[Dict[str, Any]] = []
     replies: List[Dict[str, Any]] = []
     related_posts: List[Dict[str, Any]] = []
