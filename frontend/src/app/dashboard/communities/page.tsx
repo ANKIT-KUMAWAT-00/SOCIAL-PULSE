@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { Users, Network, Search, ArrowUpRight, Tag } from "lucide-react";
 import { api } from "@/lib/api";
@@ -10,40 +10,54 @@ import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 
 export default function CommunityExplorerPage() {
-  const { selectedDatasetId } = useDataset();
+  const { selectedDatasetId, liveVersion } = useDataset();
   const [data, setData] = useState<NetworkGraphData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedCommunity, setSelectedCommunity] = useState<Community | null>(null);
   const [selectedUser, setSelectedUser] = useState<NetworkNode | null>(null);
   const [userSearch, setUserSearch] = useState("");
+  const silentRef = useRef(false);
 
   const loadGraphData = useCallback(async () => {
+    const silent = silentRef.current;
+    silentRef.current = false;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const res = await api.getNetworkGraph(selectedDatasetId ?? undefined);
       setData(res);
-      if (res.communities.length > 0) {
-        setSelectedCommunity(res.communities[0]);
-      } else {
-        setSelectedCommunity(null);
-      }
-      if (res.nodes.length > 0) {
-        setSelectedUser(res.nodes[0]);
-      } else {
-        setSelectedUser(null);
-      }
+      setSelectedCommunity((prev) =>
+        prev && res.communities.some((c) => c.community_label_id === prev.community_label_id)
+          ? res.communities.find((c) => c.community_label_id === prev.community_label_id) || null
+          : res.communities.length > 0
+          ? res.communities[0]
+          : null
+      );
+      setSelectedUser((prev) =>
+        prev && res.nodes.some((n) => n.id === prev.id)
+          ? res.nodes.find((n) => n.id === prev.id) || null
+          : res.nodes.length > 0
+          ? res.nodes[0]
+          : null
+      );
     } catch (err: any) {
       setError(err.message || "Failed to load community network data.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedDatasetId]);
 
   useEffect(() => {
     loadGraphData();
   }, [loadGraphData]);
+
+  useEffect(() => {
+    if (liveVersion > 0) {
+      silentRef.current = true;
+      loadGraphData();
+    }
+  }, [liveVersion, loadGraphData]);
 
   const communityMembers =
     data?.nodes.filter((n) =>

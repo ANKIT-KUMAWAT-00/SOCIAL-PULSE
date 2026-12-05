@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import json
@@ -5,7 +6,8 @@ import uuid
 import pandas as pd
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -205,6 +207,49 @@ def execute_full_dataset_pipeline(dataset_id: int, db: Session, job_id: Optional
 @router.get("", response_model=List[DatasetResponse])
 def list_datasets(db: Session = Depends(get_db)):
     return db.query(Dataset).order_by(Dataset.created_at.desc()).all()
+
+
+@router.get("/live-status")
+def get_live_sync_status():
+    from app.utils.live_sync import sync_state
+    return dict(sync_state)
+
+
+@router.post("/sync-now")
+async def trigger_live_sync_now(dataset_id: Optional[int] = Query(None)):
+    from app.utils.live_sync import run_live_sync_once
+    return await run_live_sync_once(target_dataset_id=dataset_id)
+
+
+@router.get("/live-stream")
+async def stream_live_sync_events():
+    from app.utils.live_sync import sync_state, wait_for_sync_event
+
+    async def event_generator():
+        last_ver = -1
+        last_status = None
+        while True:
+            cur_ver = sync_state["version"]
+            cur_status = sync_state["status"]
+            if cur_ver != last_ver or cur_status != last_status:
+                last_ver = cur_ver
+                last_status = cur_status
+                yield f"data: {json.dumps(sync_state)}\n\n"
+            snapshot = await wait_for_sync_event(last_ver, timeout=20.0)
+            if snapshot["version"] == last_ver and snapshot["status"] == last_status:
+                yield ": keepalive\n\n"
+            await asyncio.sleep(0.05)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
 
 @router.get("/{dataset_id}", response_model=DatasetResponse)
 def get_dataset(dataset_id: int, db: Session = Depends(get_db)):

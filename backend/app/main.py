@@ -1,3 +1,4 @@
+import asyncio
 import os
 import threading
 from fastapi import FastAPI
@@ -91,7 +92,20 @@ async def lifespan(app: FastAPI):
     # Launch seeding in background thread so startup is not blocked
     seed_thread = threading.Thread(target=_seed_worker, daemon=True, name="seed-worker")
     seed_thread.start()
+
+    sync_task = None
+    if not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("DISABLE_LIVE_SYNC") != "1":
+        from app.utils.live_sync import live_sync_loop
+        sync_task = asyncio.create_task(live_sync_loop())
+
     yield
+
+    if sync_task is not None:
+        sync_task.cancel()
+        try:
+            await sync_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(

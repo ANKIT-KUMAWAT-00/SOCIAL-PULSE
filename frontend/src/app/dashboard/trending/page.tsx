@@ -66,7 +66,7 @@ function momentumBadgeStyle(status?: string) {
 }
 
 export default function TrendingTopicsPage() {
-  const { selectedDatasetId } = useDataset();
+  const { selectedDatasetId, liveVersion } = useDataset();
   const [topics, setTopics] = useState<TrendingTopicItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -79,29 +79,38 @@ export default function TrendingTopicsPage() {
   const [activePostId, setActivePostId] = useState<string | null>(null);
 
   const detailRef = useRef<HTMLDivElement>(null);
+  const silentRef = useRef(false);
 
   const loadTrending = useCallback(async () => {
+    const silent = silentRef.current;
+    silentRef.current = false;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const res = await api.getTrendingTopics(selectedDatasetId ?? undefined);
       setTopics(res.trending_topics);
-      setHiddenTopicIds(new Set());
-      if (res.trending_topics.length > 0) {
-        setSelectedTopicId(res.trending_topics[0].topic_id);
-      } else {
-        setSelectedTopicId(null);
-      }
+      if (!silent) setHiddenTopicIds(new Set());
+      setSelectedTopicId((prev) => {
+        if (prev !== null && res.trending_topics.some((t) => t.topic_id === prev)) return prev;
+        return res.trending_topics.length > 0 ? res.trending_topics[0].topic_id : null;
+      });
     } catch (err: any) {
       setError(err.message || "Failed to load trending topics.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedDatasetId]);
 
   useEffect(() => {
     loadTrending();
   }, [loadTrending]);
+
+  useEffect(() => {
+    if (liveVersion > 0) {
+      silentRef.current = true;
+      loadTrending();
+    }
+  }, [liveVersion, loadTrending]);
 
   const sortedTopics = useMemo(() => {
     const filtered =

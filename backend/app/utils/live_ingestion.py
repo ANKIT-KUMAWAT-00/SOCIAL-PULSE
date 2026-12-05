@@ -93,10 +93,74 @@ async def fetch_live_hackernews_dataset(
         ]
         item_responses = await asyncio.gather(*item_tasks, return_exceptions=True)
 
+    story_hit_map = {str(s["objectID"]): s for s in selected_stories}
+    return _extract_posts_users_edges(
+        item_responses=item_responses,
+        story_hit_map=story_hit_map,
+        max_posts=max_posts,
+        max_comments_per_story=12,
+    )
+
+
+async def fetch_live_hn_breaking(
+    limit_top: int = 20,
+    limit_new: int = 10,
+    max_comments_per_story: int = 4,
+) -> Dict[str, Any]:
+    """
+    Fetches the latest live front-page and breaking newest stories directly from
+    Y Combinator's Firebase + Algolia real-time APIs (including newly posted items
+    with low initial scores) so new YC posts reflect immediately.
+    """
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        top_res, new_res = await asyncio.gather(
+            client.get("https://hacker-news.firebaseio.com/v0/topstories.json"),
+            client.get("https://hacker-news.firebaseio.com/v0/newstories.json"),
+            return_exceptions=True,
+        )
+
+        ordered_ids: List[str] = []
+        seen_ids = set()
+        if not isinstance(top_res, Exception) and top_res.status_code == 200:
+            for sid in (top_res.json() or [])[:limit_top]:
+                s = str(sid)
+                if s not in seen_ids:
+                    seen_ids.add(s)
+                    ordered_ids.append(s)
+        if not isinstance(new_res, Exception) and new_res.status_code == 200:
+            for sid in (new_res.json() or [])[:limit_new]:
+                s = str(sid)
+                if s not in seen_ids:
+                    seen_ids.add(s)
+                    ordered_ids.append(s)
+
+        if not ordered_ids:
+            return {"users": [], "relationships": [], "posts": []}
+
+        item_responses = await asyncio.gather(
+            *[client.get(f"https://hn.algolia.com/api/v1/items/{sid}") for sid in ordered_ids],
+            return_exceptions=True,
+        )
+
+    return _extract_posts_users_edges(
+        item_responses=item_responses,
+        story_hit_map={},
+        max_posts=limit_top * (1 + max_comments_per_story) + limit_new * 2,
+        max_comments_per_story=max_comments_per_story,
+    )
+
+
+def _extract_posts_users_edges(
+    item_responses: List[Any],
+    story_hit_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    max_posts: int = 350,
+    max_comments_per_story: int = 12,
+) -> Dict[str, Any]:
     posts: List[Dict[str, Any]] = []
     seen_post_ids = set()
     user_stats: Dict[str, Dict[str, int]] = {}
     edge_weights: Dict[Tuple[str, str], float] = {}
+    story_hit_map = story_hit_map or {}
 
     def _ensure_user(username: str):
         if username not in user_stats:
@@ -107,9 +171,6 @@ async def fetch_live_hackernews_dataset(
             return
         key = (src, tgt) if src < tgt else (tgt, src)
         edge_weights[key] = edge_weights.get(key, 0.0) + weight
-
-    # Map story hits by objectID for fallback points/num_comments
-    story_hit_map = {str(s["objectID"]): s for s in selected_stories}
 
     for resp in item_responses:
         if isinstance(resp, Exception) or resp.status_code != 200:
@@ -122,8 +183,9 @@ async def fetch_live_hackernews_dataset(
             continue
 
         hit = story_hit_map.get(sid, {})
-        story_points = int(item.get("points") or hit.get("points") or 0)
-        story_num_comments = int(hit.get("num_comments") or len(item.get("children") or []))
+        story_points = int(item.get("points") or hit.get("points") or 1)
+        children = item.get("children") or []
+        story_num_comments = int(hit.get("num_comments") or len(children))
         story_body = _strip_html(item.get("text"))
         story_full_text = f"{title}. {story_body}" if story_body else title
         story_dt = _parse_iso_dt(item.get("created_at") or hit.get("created_at"))
@@ -145,17 +207,16 @@ async def fetch_live_hackernews_dataset(
                 "is_outlier": False,
             })
 
-        # Walk top 3 levels of real comments (up to 12 substantive comments per story)
-        children = item.get("children") or []
+        # Walk top 3 levels of real comments
         collected_for_story = 0
         story_participants = [story_author]
 
         def _walk_comments(nodes: List[Dict[str, Any]], parent_author: str, depth: int):
             nonlocal collected_for_story
-            if depth > 3 or collected_for_story >= 12 or len(posts) >= max_posts:
+            if depth > 3 or collected_for_story >= max_comments_per_story or len(posts) >= max_posts:
                 return
             for child in nodes:
-                if collected_for_story >= 12 or len(posts) >= max_posts:
+                if collected_for_story >= max_comments_per_story or len(posts) >= max_posts:
                     break
                 cid = str(child.get("id") or "")
                 c_author = (child.get("author") or "").strip()
@@ -173,7 +234,6 @@ async def fetch_live_hackernews_dataset(
                 user_stats[c_author]["posts_count"] += 1
                 user_stats[parent_author]["replies_received"] += 1
 
-                # Real reply interaction edge
                 _add_edge(c_author, parent_author, 2.0 if parent_author != story_author else 1.5)
                 if parent_author != story_author:
                     _add_edge(c_author, story_author, 1.0)
@@ -183,7 +243,6 @@ async def fetch_live_hackernews_dataset(
 
                 sub_children = child.get("children") or []
                 c_dt = _parse_iso_dt(child.get("created_at"))
-                # Include story title context briefly only if comment is very short; otherwise keep pure real text
                 posts.append({
                     "post_id_str": pid,
                     "user_id_str": c_author,
@@ -203,13 +262,11 @@ async def fetch_live_hackernews_dataset(
         if len(posts) >= max_posts:
             break
 
-    # Keep only users who appear in posts or relationships
     active_uids = {p["user_id_str"] for p in posts}
     for src, tgt in list(edge_weights.keys()):
         if src not in active_uids or tgt not in active_uids:
             del edge_weights[(src, tgt)]
 
-    # Build user records from actual observed stats
     following_counts: Dict[str, int] = {}
     for src, tgt in edge_weights:
         following_counts[src] = following_counts.get(src, 0) + 1

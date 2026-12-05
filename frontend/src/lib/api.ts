@@ -8,7 +8,8 @@ import {
   TrendingTopicItem,
   TopicCommunityMatrixData,
   MLExperiment,
-  PostDetail
+  PostDetail,
+  LiveSyncStatus
 } from "@/types";
 
 export const API_BASE =
@@ -147,5 +148,11 @@ export const api = {
 
   // Health & Diagnostics
   getHealth: () =>
-    fetchJson<{ status: string; service: string; timestamp: string }>("/health")
+    fetchJson<{ status: string; service: string; timestamp: string }>("/health"),
+  getLiveStatus: () => fetchJson<LiveSyncStatus>("/datasets/live-status"),
+  syncNow: (datasetId?: number) =>
+    fetchJson<LiveSyncStatus>(
+      `/datasets/sync-now${datasetId ? `?dataset_id=${datasetId}` : ""}`,
+      { method: "POST" }
+    ),
 };

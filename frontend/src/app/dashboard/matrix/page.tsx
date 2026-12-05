@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Grid3X3, RefreshCw, Box, Table } from "lucide-react";
 import { api } from "@/lib/api";
 import { TopicCommunityMatrixData } from "@/types";
@@ -10,7 +10,7 @@ import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 
 export default function MatrixPage() {
-  const { selectedDatasetId } = useDataset();
+  const { selectedDatasetId, liveVersion } = useDataset();
   const [data, setData] = useState<TopicCommunityMatrixData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -20,23 +20,33 @@ export default function MatrixPage() {
     topicName: string;
     affinity: number;
   } | null>(null);
+  const silentRef = useRef(false);
 
   const loadMatrix = useCallback(async () => {
+    const silent = silentRef.current;
+    silentRef.current = false;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const res = await api.getTopicCommunityMatrix(selectedDatasetId ?? undefined);
       setData(res);
     } catch (err: any) {
       setError(err.message || "Failed to load relationship matrix.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedDatasetId]);
 
   useEffect(() => {
     loadMatrix();
   }, [loadMatrix]);
+
+  useEffect(() => {
+    if (liveVersion > 0) {
+      silentRef.current = true;
+      loadMatrix();
+    }
+  }, [liveVersion, loadMatrix]);
 
   if (loading) {
     return <LoadingState label="SYNTHESIZING TOPIC-COMMUNITY AFFINITY MATRIX..." />;

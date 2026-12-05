@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import { Network, RefreshCw, Share2, Users, Compass } from "lucide-react";
 import { api } from "@/lib/api";
@@ -25,28 +25,38 @@ const NetworkGraph3D = dynamic(
 );
 
 export default function NetworkPage() {
-  const { selectedDatasetId } = useDataset();
+  const { selectedDatasetId, liveVersion } = useDataset();
   const [data, setData] = useState<NetworkGraphData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<NetworkNode | null>(null);
+  const silentRef = useRef(false);
 
   const loadGraph = useCallback(async () => {
+    const silent = silentRef.current;
+    silentRef.current = false;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const res = await api.getNetworkGraph(selectedDatasetId ?? undefined);
       setData(res);
     } catch (err: any) {
       setError(err.message || "Failed to load network graph data.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedDatasetId]);
 
   useEffect(() => {
     loadGraph();
   }, [loadGraph]);
+
+  useEffect(() => {
+    if (liveVersion > 0) {
+      silentRef.current = true;
+      loadGraph();
+    }
+  }, [liveVersion, loadGraph]);
 
   if (loading) {
     return <LoadingState label="SYNTHESIZING TOPOLOGICAL NETWORK MANIFOLD..." />;

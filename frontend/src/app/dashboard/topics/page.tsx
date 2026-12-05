@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import {
   Layers,
@@ -29,7 +29,7 @@ const EmbeddingScatter3D = dynamic(
 );
 
 export default function TopicExplorerPage() {
-  const { selectedDatasetId } = useDataset();
+  const { selectedDatasetId, liveVersion } = useDataset();
   const [data, setData] = useState<TopicVisualizationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -40,6 +40,7 @@ export default function TopicExplorerPage() {
   const [algo, setAlgo] = useState("hdbscan");
   const [dimMethod, setDimMethod] = useState("umap");
   const [featureExtractor, setFeatureExtractor] = useState("embeddings");
+  const silentRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -61,23 +62,38 @@ export default function TopicExplorerPage() {
   }, []);
 
   const loadTopics = useCallback(async () => {
+    const silent = silentRef.current;
+    silentRef.current = false;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const res = await api.getTopicVisualization(selectedDatasetId ?? undefined);
       setData(res);
-      setSelectedCluster(res.clusters.length > 0 ? res.clusters[0] : null);
-      setFilterClusterId(null);
+      setSelectedCluster((prev) =>
+        prev && res.clusters.some((c) => c.cluster_label_id === prev.cluster_label_id)
+          ? res.clusters.find((c) => c.cluster_label_id === prev.cluster_label_id) || null
+          : res.clusters.length > 0
+          ? res.clusters[0]
+          : null
+      );
+      if (!silent) setFilterClusterId(null);
     } catch (err: any) {
       setError(err.message || "Failed to load topic visualization data.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedDatasetId]);
 
   useEffect(() => {
     loadTopics();
   }, [loadTopics]);
+
+  useEffect(() => {
+    if (liveVersion > 0) {
+      silentRef.current = true;
+      loadTopics();
+    }
+  }, [liveVersion, loadTopics]);
 
   const handleRunRecluster = async () => {
     if (!data) return;

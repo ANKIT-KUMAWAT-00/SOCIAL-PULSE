@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   FileText,
@@ -22,28 +22,38 @@ import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePan
 import { PostDetailModal } from "@/components/ui/PostDetailModal";
 
 export default function OverviewPage() {
-  const { selectedDatasetId } = useDataset();
+  const { selectedDatasetId, liveVersion } = useDataset();
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activePostId, setActivePostId] = useState<string | null>(null);
+  const silentRef = useRef(false);
 
   const loadOverview = useCallback(async () => {
+    const silent = silentRef.current;
+    silentRef.current = false;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const data = await api.getOverviewMetrics(selectedDatasetId ?? undefined);
       setMetrics(data);
     } catch (err: any) {
       setError(err.message || "Failed to load overview data from backend.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedDatasetId]);
 
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (liveVersion > 0) {
+      silentRef.current = true;
+      loadOverview();
+    }
+  }, [liveVersion, loadOverview]);
 
   if (loading) {
     return <LoadingState label="CALIBRATING TELEMETRY FEED..." />;

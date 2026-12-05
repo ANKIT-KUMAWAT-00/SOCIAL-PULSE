@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { GitCompare, AlertTriangle, Search, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api";
 import { TopicVisualizationData, NetworkGraphData } from "@/types";
@@ -11,7 +11,7 @@ import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePan
 import { PostDetailModal } from "@/components/ui/PostDetailModal";
 
 export default function ClusterAnalysisPage() {
-  const { selectedDatasetId } = useDataset();
+  const { selectedDatasetId, liveVersion } = useDataset();
   const [topicData, setTopicData] = useState<TopicVisualizationData | null>(null);
   const [graphData, setGraphData] = useState<NetworkGraphData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -22,10 +22,13 @@ export default function ClusterAnalysisPage() {
   const [outlierSearch, setOutlierSearch] = useState("");
   const [hoveredUser, setHoveredUser] = useState<string | null>(null);
   const [activePostId, setActivePostId] = useState<string | null>(null);
+  const silentRef = useRef(false);
 
   const loadData = useCallback(async () => {
+    const silent = silentRef.current;
+    silentRef.current = false;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const [tRes, gRes] = await Promise.all([
         api.getTopicVisualization(selectedDatasetId ?? undefined),
@@ -36,8 +39,16 @@ export default function ClusterAnalysisPage() {
 
       const validClusters = tRes.clusters.filter((c) => c.cluster_label_id !== -1);
       if (validClusters.length >= 2) {
-        setClusterAId(validClusters[0].cluster_label_id);
-        setClusterBId(validClusters[1].cluster_label_id);
+        setClusterAId((prev) =>
+          prev !== null && validClusters.some((c) => c.cluster_label_id === prev)
+            ? prev
+            : validClusters[0].cluster_label_id
+        );
+        setClusterBId((prev) =>
+          prev !== null && validClusters.some((c) => c.cluster_label_id === prev)
+            ? prev
+            : validClusters[1].cluster_label_id
+        );
       } else if (validClusters.length === 1) {
         setClusterAId(validClusters[0].cluster_label_id);
         setClusterBId(validClusters[0].cluster_label_id);
@@ -45,13 +56,20 @@ export default function ClusterAnalysisPage() {
     } catch (err: any) {
       setError(err.message || "Failed to load cluster analysis data.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedDatasetId]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (liveVersion > 0) {
+      silentRef.current = true;
+      loadData();
+    }
+  }, [liveVersion, loadData]);
 
   const validClusters = useMemo(
     () => (topicData?.clusters || []).filter((c) => c.cluster_label_id !== -1),

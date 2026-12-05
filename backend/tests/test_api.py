@@ -255,3 +255,65 @@ def test_article_reader_extracts_blocks():
     assert any(seg.get("href") == "https://example.org/updates" for seg in para["segments"])
     assert parsed["blocks"][2]["src"] == "https://example.org/assets/screenshot.png"
     assert parsed["blocks"][2]["caption"] == "Figure 1: Live benchmark trace"
+
+
+def test_live_sync_status_and_incremental_upsert():
+    """Verify /api/datasets/live-status and upsert_live_hn_batch deduplication & score updates."""
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models.dataset import Dataset
+    from app.utils.live_sync import upsert_live_hn_batch
+
+    status_res = client.get("/api/datasets/live-status")
+    assert status_res.status_code == 200
+    status_json = status_res.json()
+    assert "version" in status_json and "interval_seconds" in status_json
+
+    db = SessionLocal()
+    temp_ds = Dataset(name="Temp Live Sync Test", description="test", is_synthetic=False)
+    db.add(temp_ds)
+    db.commit()
+    db.refresh(temp_ds)
+    temp_id = temp_ds.id
+    db.close()
+
+    try:
+        sample_users = [
+            {"user_id_str": f"u_{i}", "username": f"u_{i}", "follower_count": 10 + i, "following_count": 2}
+            for i in range(12)
+        ]
+        sample_posts = [
+            {
+                "post_id_str": f"hn_test_{i}",
+                "user_id_str": f"u_{i}",
+                "text": f"Distributed systems kernel benchmark release number {i} for latency",
+                "timestamp": datetime.utcnow(),
+                "likes": 20 + i,
+                "comments": 5,
+                "shares": 1,
+            }
+            for i in range(12)
+        ]
+        sample_rels = [
+            {"source_user_id_str": f"u_{i}", "target_user_id_str": f"u_{(i + 1) % 12}", "interaction_weight": 1.5}
+            for i in range(12)
+        ]
+
+        ds_id, added, updated, _ = upsert_live_hn_batch(
+            {"users": sample_users, "posts": sample_posts, "relationships": sample_rels},
+            target_dataset_id=temp_id,
+        )
+        assert ds_id == temp_id
+        assert added == 12
+        assert updated == 0
+
+        # Second pass updates likes on existing posts without duplicating rows
+        sample_posts[0]["likes"] = 99
+        _, added2, updated2, _ = upsert_live_hn_batch(
+            {"users": sample_users, "posts": sample_posts, "relationships": sample_rels},
+            target_dataset_id=temp_id,
+        )
+        assert added2 == 0
+        assert updated2 == 1
+    finally:
+        assert client.delete(f"/api/datasets/{temp_id}").status_code == 200

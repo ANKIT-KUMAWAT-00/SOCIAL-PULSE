@@ -57,6 +57,9 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     refreshDatasets,
     loadingDatasets,
     datasetError,
+    liveStatus,
+    syncingNow,
+    triggerSyncNow,
   } = useDataset();
 
   const handleQuickJump = (e: React.FormEvent) => {
@@ -294,8 +297,46 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Right Quick Jump & Profile */}
-          <div className="flex items-center gap-4">
+          {/* Right Live Sync, Quick Jump & Profile */}
+          <div className="flex items-center gap-3 sm:gap-4">
+            <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 border border-hairline bg-raised/70 rounded-lg font-mono text-[10px]">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  syncingNow || liveStatus?.status === "syncing"
+                    ? "bg-amber animate-ping"
+                    : datasetError
+                    ? "bg-rose"
+                    : "bg-teal animate-pulse"
+                }`}
+              />
+              <span className="text-teal uppercase tracking-[0.16em]">
+                {syncingNow || liveStatus?.status === "syncing"
+                  ? "SYNCING YC..."
+                  : "YC LIVE SYNC"}
+              </span>
+              {liveStatus?.last_new_posts ? (
+                <span className="text-ion">+{liveStatus.last_new_posts} new</span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => triggerSyncNow()}
+                disabled={syncingNow || liveStatus?.status === "syncing"}
+                title={
+                  liveStatus?.last_synced_at
+                    ? `Last synced: ${new Date(liveStatus.last_synced_at).toLocaleTimeString()}`
+                    : "Sync latest Y Combinator stories now"
+                }
+                className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded border border-ion/40 text-ion hover:bg-ion hover:text-base disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-2.5 h-2.5 ${
+                    syncingNow || liveStatus?.status === "syncing" ? "animate-spin" : ""
+                  }`}
+                />
+                <span>SYNC</span>
+              </button>
+            </div>
+
             <form onSubmit={handleQuickJump} className="relative hidden sm:block">
               <Search className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
               <input

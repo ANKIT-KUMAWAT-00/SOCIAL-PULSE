@@ -284,3 +284,15 @@ export interface PostDetail {
     date: string;
   }[];
 }
+
+export interface LiveSyncStatus {
+  version: number;
+  status: "idle" | "syncing";
+  interval_seconds: number;
+  last_synced_at: string | null;
+  last_new_posts: number;
+  last_updated_posts: number;
+  target_dataset_id: number | null;
+  latest_headline: string | null;
+  last_error: string | null;
+}
