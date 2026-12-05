@@ -17,7 +17,7 @@ from app.schemas.community import (
     NetworkEdge,
     NetworkGraphResponse
 )
-from app.ml.graph_engine import community_engine
+from app.ml.graph_engine import community_engine, resolve_community_name_map
 from app.ml.cross_analyzer import cross_analyzer
 
 router = APIRouter(prefix="/communities", tags=["Communities"])
@@ -27,14 +27,29 @@ def get_communities(
     dataset_id: Optional[int] = Query(None),
     db: Session = Depends(get_db)
 ):
-    query = db.query(Community)
-    if dataset_id:
-        query = query.filter(Community.dataset_id == dataset_id)
-    else:
+    ds_id = dataset_id
+    if not ds_id:
         latest = db.query(Dataset).order_by(Dataset.id.desc()).first()
-        if latest:
-            query = query.filter(Community.dataset_id == latest.id)
-    return query.order_by(Community.member_count.desc()).all()
+        if not latest:
+            return []
+        ds_id = latest.id
+
+    comms = (
+        db.query(Community)
+        .filter(Community.dataset_id == ds_id)
+        .order_by(Community.member_count.desc())
+        .all()
+    )
+    if comms and any((c.name or "").startswith("Community #") for c in comms):
+        users = db.query(SocialUser).filter(SocialUser.dataset_id == ds_id).all()
+        posts = db.query(SocialPost).filter(SocialPost.dataset_id == ds_id).all()
+        topics = db.query(TopicCluster).filter(TopicCluster.dataset_id == ds_id).all()
+        name_map = resolve_community_name_map(
+            comms, users, posts, {t.cluster_label_id: t.name for t in topics}
+        )
+        for c in comms:
+            c.name = name_map.get(c.community_label_id, c.name)
+    return comms
 
 
 
@@ -57,17 +72,18 @@ def get_network_graph(
     comms = db.query(Community).filter(Community.dataset_id == dataset_id).all()
 
     color_map = {c.community_label_id: c.color for c in comms}
-    name_map = {c.community_label_id: c.name for c in comms}
 
-    # Build topic name map
+    # Build topic name map & posts lookup
     topics = db.query(TopicCluster).filter(TopicCluster.dataset_id == dataset_id).all()
     topic_name_map = {t.cluster_label_id: t.name for t in topics}
-    # Build user primary topic from post topic assignments
     posts_data = db.query(SocialPost).filter(SocialPost.dataset_id == dataset_id).all()
+    name_map = resolve_community_name_map(comms, users, posts_data, topic_name_map)
+
     user_topic_counts: Dict[str, Counter] = {}
     for p in posts_data:
         if p.topic_cluster_id is not None and p.topic_cluster_id != -1:
             user_topic_counts.setdefault(p.user_id_str, Counter())[p.topic_cluster_id] += 1
+
     user_primary_topic: Dict[str, str] = {}
     for uid, counter in user_topic_counts.items():
         best_tid = counter.most_common(1)[0][0]
@@ -108,7 +124,7 @@ def get_network_graph(
             id=c.id,
             dataset_id=c.dataset_id,
             community_label_id=c.community_label_id,
-            name=c.name,
+            name=name_map.get(c.community_label_id, c.name),
             member_count=c.member_count,
             internal_density=c.internal_density,
             modularity_contribution=c.modularity_contribution,
@@ -157,6 +173,8 @@ def run_community_detection(
     post_dicts_for_comm = [
         {
             "user_id_str": p.user_id_str,
+            "text": p.text,
+            "likes": p.likes or 0,
             "topic_cluster_id": p.topic_cluster_id,
             "topic_name": topic_name_map.get(p.topic_cluster_id, "General") if p.topic_cluster_id is not None else "General"
         }

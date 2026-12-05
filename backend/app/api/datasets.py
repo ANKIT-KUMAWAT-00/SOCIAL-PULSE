@@ -118,10 +118,12 @@ def execute_full_dataset_pipeline(dataset_id: int, db: Session, job_id: Optional
         for r in rels
     ]
 
-    # Build post_dicts with topic assignments for primary_topic resolution
+    # Build post_dicts with topic assignments & text for community real-naming
     post_dicts_for_comm = [
         {
             "user_id_str": p.user_id_str,
+            "text": p.text,
+            "likes": p.likes or 0,
             "topic_cluster_id": p.topic_cluster_id,
             "topic_name": next(
                 (t["name"] for t in topic_res["cluster_summaries"] if t["cluster_label_id"] == p.topic_cluster_id),

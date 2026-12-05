@@ -13,17 +13,19 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { OverviewMetrics } from "@/types";
+import { OverviewMetrics, TrendingTopicItem } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
 import { TiltCard } from "@/components/ui/TiltCard";
 import { CountUp } from "@/components/ui/CountUp";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
 import { PostDetailModal } from "@/components/ui/PostDetailModal";
+import { RayPipelineExplorer } from "@/components/charts/RayPipelineExplorer";
 
 export default function OverviewPage() {
   const { selectedDatasetId, liveVersion } = useDataset();
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
+  const [trendingTopics, setTrendingTopics] = useState<TrendingTopicItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activePostId, setActivePostId] = useState<string | null>(null);
@@ -35,8 +37,15 @@ export default function OverviewPage() {
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const data = await api.getOverviewMetrics(selectedDatasetId ?? undefined);
+      const [data, trendRes] = await Promise.all([
+        api.getOverviewMetrics(selectedDatasetId ?? undefined),
+        api.getTrendingTopics(selectedDatasetId ?? undefined).catch(() => ({
+          dataset_id: selectedDatasetId ?? 0,
+          trending_topics: [],
+        })),
+      ]);
       setMetrics(data);
+      setTrendingTopics(trendRes.trending_topics || []);
     } catch (err: any) {
       setError(err.message || "Failed to load overview data from backend.");
     } finally {
@@ -179,6 +188,20 @@ export default function OverviewPage() {
           );
         })}
       </div>
+
+      {/* Interactive Ray Telemetry Pipeline — Click Any Ray for Top Community */}
+      {trendingTopics.length > 0 && (
+        <AnimatedItem>
+          <RayPipelineExplorer
+            topics={trendingTopics}
+            totalPosts={metrics.total_posts}
+            totalUsers={metrics.total_users}
+            totalCommunities={metrics.discovered_communities}
+            datasetId={selectedDatasetId}
+            onSelectPost={(pid) => setActivePostId(pid)}
+          />
+        </AnimatedItem>
+      )}
 
       {/* Main Visual Summaries (Topics & Communities Distribution) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

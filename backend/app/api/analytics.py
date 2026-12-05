@@ -21,6 +21,7 @@ from app.schemas.analytics import (
     PostDetailResponse
 )
 from app.ml.cross_analyzer import cross_analyzer
+from app.ml.graph_engine import resolve_community_name_map
 from app.utils.live_ingestion import _strip_html
 from app.utils.article_reader import fetch_article_reader_data, parse_html_article
 
@@ -78,10 +79,14 @@ def get_overview_metrics(
         for t in topics
     ]
 
+    comm_name_map = resolve_community_name_map(
+        comms, users, posts, {t.cluster_label_id: t.name for t in topics}
+    )
+
     comm_dist = [
         {
             "id": c.community_label_id,
-            "name": c.name,
+            "name": comm_name_map.get(c.community_label_id, c.name),
             "count": c.member_count,
             "density": c.internal_density,
             "color": c.color
@@ -160,10 +165,15 @@ def get_trending_topics(
     users = db.query(SocialUser).filter(SocialUser.dataset_id == dataset_id).all()
     comms = db.query(Community).filter(Community.dataset_id == dataset_id).all()
 
-    # Map users to communities and communities to metadata
+    # Map users to communities and resolve real community names
     user_comm_map = {u.user_id_str: u.community_id for u in users}
+    topic_name_map = {t.cluster_label_id: t.name for t in topics}
+    comm_name_map = resolve_community_name_map(comms, users, posts, topic_name_map)
     comm_meta = {
-        c.community_label_id: {"name": c.name, "color": c.color}
+        c.community_label_id: {
+            "name": comm_name_map.get(c.community_label_id, c.name),
+            "color": c.color,
+        }
         for c in comms
     }
 

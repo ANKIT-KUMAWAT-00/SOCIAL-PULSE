@@ -1,8 +1,11 @@
+import math
+import re
 import time
 import networkx as nx
 import community as community_louvain
 from collections import Counter
 from typing import List, Dict, Any, Tuple, Optional
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
 COMMUNITY_COLORS = [
     "#4FA3E0", # Ion Blue
@@ -13,6 +16,112 @@ COMMUNITY_COLORS = [
     "#C2CF6B", # Lime
     "#5B6678", # Desaturated Grey (Noise/Outliers)
 ]
+
+_FILLER_TERMS = set(ENGLISH_STOP_WORDS) | {
+    "just", "like", "new", "make", "really", "dont", "still", "think", "way",
+    "lot", "yes", "ask", "show", "tell", "launch", "joint", "statement",
+    "transition", "claim", "scientists", "cause", "hits", "record", "high",
+    "hours", "old", "using", "used", "people", "things", "good", "bad", "need",
+}
+
+
+def derive_community_name(
+    comm_id: int,
+    member_posts: List[Tuple[int, str, str]],
+) -> str:
+    """
+    Derives a human-readable topic/headline name for a community from its members'
+    highest-engagement posts, falling back to topic titles if text is absent.
+    member_posts: list of (likes, text, topic_name)
+    """
+    if not member_posts:
+        return f"Cluster #{comm_id + 1}"
+
+    ordered = sorted(member_posts, key=lambda x: -x[0])
+    # Prefer the top story-like post (longer/higher engagement, avoiding short conversational replies)
+    top_likes, top_text, top_topic = ordered[0]
+    cleaned = re.sub(r"^(?:Ask HN|Show HN|Tell HN|Launch HN)\s*:\s*", "", (top_text or "").strip(), flags=re.I)
+    cleaned = re.sub(r"\s*\((?:19|20)\d{2}\)\s*", " ", cleaned)
+    first_clause = re.split(r"[.?!;\n]", cleaned)[0].strip(" \"'“”`")
+
+    # If colon-prefixed title like "XNU Linux: Full OS X..." keep concise core
+    if ":" in first_clause and len(first_clause.split(":")[0]) >= 6:
+        prefix = first_clause.split(":")[0].strip()
+        if 1 <= len(prefix.split()) <= 4 and len(prefix) <= 32:
+            return prefix
+
+    words = first_clause.split()
+    if 1 <= len(words) <= 4 and len(first_clause) <= 32:
+        return first_clause
+
+    sig: List[str] = []
+    for w in words:
+        tok = w.strip(",:()[]\"'“”")
+        low = tok.lower()
+        if len(tok) <= 1 or tok.isdigit() or low in _FILLER_TERMS:
+            continue
+        sig.append(tok)
+
+    if len(sig) >= 2:
+        # Prefer technical terms near the subject/end if headline started with fluff
+        label = " ".join(sig[:3])
+        return label[:32].rstrip()
+
+    if top_topic and not top_topic.lower().startswith("noise") and top_topic != "General":
+        clean_topic = re.sub(r"^Topic #\d+:\s*", "", top_topic).strip()
+        return clean_topic[:32]
+
+    return f"Cluster #{comm_id + 1}"
+
+
+def resolve_community_name_map(
+    comms: List[Any],
+    users: List[Any],
+    posts: List[Any],
+    topic_name_map: Optional[Dict[int, str]] = None,
+) -> Dict[int, str]:
+    """
+    Resolves unique, human-readable names for persisted Community records when stored
+    names are generic placeholders like 'Community #N'.
+    """
+    topic_name_map = topic_name_map or {}
+    user_comm_map = {
+        u.user_id_str: (u.community_id if u.community_id is not None else 0)
+        for u in users
+    }
+    comm_posts_lookup: Dict[int, List[Tuple[int, str, str]]] = {}
+    for p in posts:
+        cid = user_comm_map.get(p.user_id_str)
+        if cid is not None:
+            t_name = (
+                topic_name_map.get(p.topic_cluster_id, "General")
+                if p.topic_cluster_id is not None
+                else "General"
+            )
+            comm_posts_lookup.setdefault(cid, []).append(
+                (p.likes or 0, p.text or "", t_name)
+            )
+
+    name_map: Dict[int, str] = {}
+    used_names: set[str] = set()
+    for c in sorted(comms, key=lambda x: -(x.member_count or 0)):
+        stored = c.name or ""
+        if stored.startswith("Community #") or not stored.strip():
+            candidate = derive_community_name(
+                c.community_label_id,
+                comm_posts_lookup.get(c.community_label_id, []),
+            )
+        else:
+            candidate = stored
+        resolved = (
+            candidate
+            if candidate not in used_names
+            else f"{candidate} ({c.community_label_id + 1})"
+        )
+        used_names.add(resolved)
+        name_map[c.community_label_id] = resolved
+    return name_map
+
 
 class CommunityEngine:
     def run_community_pipeline(
@@ -106,27 +215,81 @@ class CommunityEngine:
                 if counter:
                     user_primary_topic[uid] = counter.most_common(1)[0][0]
 
-        # 4. Generate 3D Force-Directed Layout Coordinates for Three.js
-        try:
-            # 3D Spring layout positions
-            pos_3d = nx.spring_layout(G, dim=3, k=0.45, iterations=40, seed=42)
-        except Exception:
-            pos_3d = {n: [0.0, 0.0, 0.0] for n in G.nodes()}
-
-        # 5. Aggregate Community Stats
-        community_members = {}
+        # 4. Aggregate Community Stats & Build Real Names
+        community_members: Dict[int, List[str]] = {}
         for node_id, comm_id in partition.items():
             community_members.setdefault(comm_id, []).append(node_id)
 
+        user_posts_lookup: Dict[str, List[Tuple[int, str, str]]] = {}
+        if post_dicts:
+            for p in post_dicts:
+                uid = p.get("user_id_str")
+                if uid:
+                    user_posts_lookup.setdefault(uid, []).append((
+                        int(p.get("likes") or 0),
+                        str(p.get("text") or ""),
+                        str(p.get("topic_name") or "General"),
+                    ))
+
+        sorted_comms = sorted(community_members.items(), key=lambda x: -len(x[1]))
+
+        # Assign distinct 3D Fibonacci-sphere constellation centers per community so
+        # disconnected or sparse clusters never overlap at the origin, with local spring layouts inside.
+        pos_3d: Dict[str, List[float]] = {}
+        num_comms = max(1, len(sorted_comms))
+        golden_angle = math.pi * (3.0 - math.sqrt(5.0))
+        community_names: Dict[int, str] = {}
+        used_names: set[str] = set()
+
+        for rank_idx, (comm_id, members) in enumerate(sorted_comms):
+            c_posts: List[Tuple[int, str, str]] = []
+            for m in members:
+                c_posts.extend(user_posts_lookup.get(m, []))
+            raw_name = derive_community_name(comm_id, c_posts)
+            unique_name = raw_name if raw_name not in used_names else f"{raw_name} ({comm_id + 1})"
+            used_names.add(unique_name)
+            community_names[comm_id] = unique_name
+
+            # Radial shell placement: major communities sit cleanly in inner/mid 3D shell, smaller ones orbit outward
+            if num_comms == 1:
+                cx, cy, cz = 0.0, 0.0, 0.0
+            else:
+                y_norm = 1.0 - (rank_idx / max(1, num_comms - 1)) * 2.0
+                r_plane = math.sqrt(max(0.0, 1.0 - y_norm * y_norm))
+                theta = golden_angle * rank_idx
+                shell_radius = 0.42 + min(0.55, rank_idx * 0.015)
+                cx = math.cos(theta) * r_plane * shell_radius
+                cy = y_norm * shell_radius * 0.8
+                cz = math.sin(theta) * r_plane * shell_radius
+
+            subG = G.subgraph(members)
+            try:
+                local_pos = (
+                    nx.spring_layout(subG, dim=3, k=0.6, iterations=35, seed=42)
+                    if len(members) > 1
+                    else {members[0]: [0.0, 0.0, 0.0]}
+                )
+            except Exception:
+                local_pos = {m: [0.0, 0.0, 0.0] for m in members}
+
+            spread = min(0.26, 0.08 + math.sqrt(len(members)) * 0.025)
+            for m in members:
+                lp = local_pos.get(m, [0.0, 0.0, 0.0])
+                pos_3d[m] = [
+                    cx + float(lp[0]) * spread,
+                    cy + float(lp[1]) * spread,
+                    cz + float(lp[2]) * spread,
+                ]
+
         community_summaries = []
-        for comm_id, members in sorted(community_members.items(), key=lambda x: -len(x[1])):
+        for comm_id, members in sorted_comms:
             color = COMMUNITY_COLORS[comm_id % len(COMMUNITY_COLORS)]
             subG = G.subgraph(members)
             internal_density = float(nx.density(subG)) if len(members) > 1 else 1.0
 
             community_summaries.append({
                 "community_label_id": comm_id,
-                "name": f"Community #{comm_id + 1} ({len(members)} nodes)",
+                "name": community_names.get(comm_id, f"Cluster #{comm_id + 1}"),
                 "member_count": len(members),
                 "internal_density": round(internal_density, 3),
                 "modularity_contribution": round(modularity / max(1, len(community_members)), 4),
@@ -144,7 +307,7 @@ class CommunityEngine:
                 "id": n,
                 "username": G.nodes[n].get("username", n),
                 "community_id": comm_id,
-                "community_name": f"Community #{comm_id + 1}",
+                "community_name": community_names.get(comm_id, f"Cluster #{comm_id + 1}"),
                 "color": color,
                 "degree": round(float(deg_centrality.get(n, 0.0)), 4),
                 "betweenness": round(float(between_centrality.get(n, 0.0)), 4),
