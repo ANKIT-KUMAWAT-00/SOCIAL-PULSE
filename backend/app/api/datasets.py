@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import uuid
 import pandas as pd
@@ -16,8 +17,9 @@ from app.models.relationship import UserRelationship
 from app.models.topic import TopicCluster
 from app.models.community import Community
 from app.models.job import ProcessingJob
-from app.schemas.dataset import DatasetResponse, SyntheticDatasetRequest
+from app.schemas.dataset import DatasetResponse, SyntheticDatasetRequest, LiveIngestRequest
 from app.utils.synthetic_data import generate_synthetic_social_dataset
+from app.utils.live_ingestion import fetch_live_hackernews_dataset
 from app.ml.preprocessor import clean_social_text
 from app.ml.topic_engine import topic_engine
 from app.ml.graph_engine import community_engine
@@ -292,6 +294,94 @@ def create_synthetic_dataset(
     db.refresh(ds)
     return ds
 
+
+@router.post("/ingest-live", response_model=DatasetResponse)
+async def ingest_live_dataset(
+    req: LiveIngestRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Fetches real public social discussions & reply graphs from the Hacker News Algolia API
+    and executes the full Topic Discovery + Community Detection + Cross-Analysis pipelines.
+    """
+    try:
+        raw_data = await fetch_live_hackernews_dataset(
+            query=req.query,
+            days_back=req.days_back,
+            max_posts=req.max_posts,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch live public data: {e}")
+
+    if not raw_data["posts"]:
+        raise HTTPException(
+            status_code=400,
+            detail="No real posts returned for the requested query/time window."
+        )
+
+    scope_label = f" (topic: {req.query})" if req.query.strip() else ""
+    ds = Dataset(
+        name=req.name,
+        description=f"Live real public social posts & reply threads ingested from Hacker News{scope_label} over the past {req.days_back} days.",
+        is_synthetic=False,
+        num_posts=len(raw_data["posts"]),
+        num_users=len(raw_data["users"]),
+        num_relationships=len(raw_data["relationships"]),
+    )
+    db.add(ds)
+    db.commit()
+    db.refresh(ds)
+
+    for u in raw_data["users"]:
+        db.add(SocialUser(
+            dataset_id=ds.id,
+            user_id_str=u["user_id_str"],
+            username=u["username"],
+            follower_count=u["follower_count"],
+            following_count=u["following_count"],
+            community_id=0,
+        ))
+
+    for r in raw_data["relationships"]:
+        db.add(UserRelationship(
+            dataset_id=ds.id,
+            source_user_id_str=r["source_user_id_str"],
+            target_user_id_str=r["target_user_id_str"],
+            relationship_type=r["relationship_type"],
+            interaction_weight=r["interaction_weight"],
+        ))
+
+    for p in raw_data["posts"]:
+        db.add(SocialPost(
+            dataset_id=ds.id,
+            post_id_str=p["post_id_str"],
+            user_id_str=p["user_id_str"],
+            text=p["text"],
+            cleaned_text=clean_social_text(p["text"]),
+            timestamp=p["timestamp"],
+            likes=p["likes"],
+            comments=p["comments"],
+            shares=p["shares"],
+            is_outlier=False,
+        ))
+
+    db.commit()
+    execute_full_dataset_pipeline(ds.id, db)
+    db.refresh(ds)
+    return ds
+
+def _parse_upload_timestamp(val) -> datetime:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return datetime.utcnow()
+    try:
+        parsed = pd.to_datetime(val, utc=True, errors="coerce")
+        if pd.isna(parsed):
+            return datetime.utcnow()
+        return parsed.to_pydatetime().replace(tzinfo=None)
+    except Exception:
+        return datetime.utcnow()
+
+
 @router.post("/upload", response_model=DatasetResponse)
 async def upload_dataset(
     file: UploadFile = File(...),
@@ -333,10 +423,12 @@ async def upload_dataset(
             if not text:
                 continue
             u_id = str(p.get("user_id") or p.get("user_id_str") or f"user_{idx % 20}")
+            ts_val = p.get("timestamp") or p.get("created_at") or p.get("date")
             posts_to_insert.append({
                 "post_id_str": str(p.get("post_id") or f"p_{idx}"),
                 "user_id_str": u_id,
                 "text": text,
+                "timestamp": _parse_upload_timestamp(ts_val),
                 "likes": int(p.get("likes", 0)),
                 "comments": int(p.get("comments", 0)),
                 "shares": int(p.get("shares", 0))
@@ -366,7 +458,8 @@ async def upload_dataset(
             if not text_col:
                 raise HTTPException(status_code=400, detail="CSV must contain a 'text' or 'content' column.")
 
-            user_col = next((c for c in df.columns if c.lower() in ["user_id", "author_id", "username", "user"]), None)
+            user_col = next((c for c in df.columns if c.lower() in ["user_id", "author_id", "username", "user", "author"]), None)
+            ts_col = next((c for c in df.columns if c.lower() in ["timestamp", "created_at", "date", "time"]), None)
 
             for idx, row in df.iterrows():
                 txt = str(row[text_col])
@@ -374,12 +467,13 @@ async def upload_dataset(
                     continue
                 uid = str(row[user_col]) if user_col else f"user_{idx % 25}"
                 posts_to_insert.append({
-                    "post_id_str": f"p_{idx}",
+                    "post_id_str": str(row.get("post_id", f"p_{idx}")) if "post_id" in row else f"p_{idx}",
                     "user_id_str": uid,
                     "text": txt,
-                    "likes": int(row.get("likes", 0)) if "likes" in row else 0,
-                    "comments": int(row.get("comments", 0)) if "comments" in row else 0,
-                    "shares": int(row.get("shares", 0)) if "shares" in row else 0
+                    "timestamp": _parse_upload_timestamp(row[ts_col]) if ts_col else datetime.utcnow(),
+                    "likes": int(row.get("likes", 0)) if "likes" in row and not pd.isna(row.get("likes")) else 0,
+                    "comments": int(row.get("comments", 0)) if "comments" in row and not pd.isna(row.get("comments")) else 0,
+                    "shares": int(row.get("shares", 0)) if "shares" in row and not pd.isna(row.get("shares")) else 0
                 })
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {e}")
@@ -390,10 +484,24 @@ async def upload_dataset(
         for u_id in unique_uids:
             users_to_insert.append({
                 "user_id_str": u_id,
-                "username": f"user_{u_id}",
+                "username": u_id,
                 "follower_count": 150,
                 "following_count": 100
             })
+
+    # Extract @mention relationships automatically when no explicit edges provided
+    if not rels_to_insert:
+        valid_uids = {u["user_id_str"] for u in users_to_insert}
+        mention_re = re.compile(r"@([A-Za-z0-9_.-]+)")
+        for p in posts_to_insert:
+            for mentioned in mention_re.findall(p["text"]):
+                if mentioned in valid_uids and mentioned != p["user_id_str"]:
+                    rels_to_insert.append({
+                        "source_user_id_str": p["user_id_str"],
+                        "target_user_id_str": mentioned,
+                        "interaction_weight": 1.5,
+                        "relationship_type": "mention"
+                    })
 
     # Create dataset record
     ds = Dataset(
@@ -434,7 +542,7 @@ async def upload_dataset(
             user_id_str=p["user_id_str"],
             text=p["text"],
             cleaned_text=clean_social_text(p["text"]),
-            timestamp=datetime.utcnow(),
+            timestamp=p.get("timestamp") or datetime.utcnow(),
             likes=p["likes"],
             comments=p["comments"],
             shares=p["shares"]

@@ -95,7 +95,7 @@ class CrossAnalyzer:
             topic_name = valid_topics[best_t_idx]["name"]
             if affinity >= 0.40:
                 insights.append(
-                    f"{c['name']} demonstrates high topical concentration ({round(affinity*100, 1)}%) in {topic_name}."
+                    f"{c['name']} demonstrates high topical concentration ({round(float(affinity) * 100, 1)}%) in {topic_name}."
                 )
 
         # Find cross-community bridge topics (topics with high presence across multiple communities)

@@ -50,6 +50,15 @@ export const api = {
     method: "POST",
     body: JSON.stringify(payload)
   }),
+  ingestLiveDataset: (payload: {
+    name?: string;
+    query?: string;
+    days_back?: number;
+    max_posts?: number;
+  }) => fetchJson<Dataset>("/datasets/ingest-live", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  }),
   uploadDataset: async (file: File, name?: string, description?: string): Promise<Dataset> => {
     const formData = new FormData();
     formData.append("file", file);

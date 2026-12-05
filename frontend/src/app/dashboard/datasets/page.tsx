@@ -9,6 +9,7 @@ import {
   CheckCircle,
   AlertCircle,
   RefreshCw,
+  Globe,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useDataset } from "@/context/DatasetContext";
@@ -27,9 +28,15 @@ export default function DatasetManagementPage() {
   } = useDataset();
   const [uploading, setUploading] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [ingestingLive, setIngestingLive] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
+
+  const [liveName, setLiveName] = useState("Hacker News Live Tech Discourse");
+  const [liveQuery, setLiveQuery] = useState("");
+  const [liveDays, setLiveDays] = useState(28);
+  const [liveMaxPosts, setLiveMaxPosts] = useState(320);
 
   const [synthName, setSynthName] = useState("AI & Distributed Systems Cohort");
   const [numPosts, setNumPosts] = useState(400);
@@ -38,6 +45,29 @@ export default function DatasetManagementPage() {
 
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadName, setUploadName] = useState("");
+
+  const handleIngestLive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setIngestingLive(true);
+      setStatusMsg(null);
+      const newDs = await api.ingestLiveDataset({
+        name: liveName,
+        query: liveQuery,
+        days_back: liveDays,
+        max_posts: liveMaxPosts,
+      });
+      await refreshDatasets(true);
+      setStatusMsg({
+        type: "success",
+        text: `Ingested real public data "${newDs.name}" (${newDs.num_posts} posts, ${newDs.num_users} users, ${newDs.num_relationships} reply edges).`,
+      });
+    } catch (err: any) {
+      setStatusMsg({ type: "error", text: err.message || "Live ingestion failed." });
+    } finally {
+      setIngestingLive(false);
+    }
+  };
 
   const handleGenerateSynthetic = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,8 +189,117 @@ export default function DatasetManagementPage() {
         </AnimatedItem>
       )}
 
-      {/* Upload & Synthetic Generator Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Live Real Data + Upload + Synthetic Generator Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Fetch Live Real Public Data */}
+        <AnimatedItem>
+          <TiltCard maxTilt={3} className="p-6 sm:p-7 space-y-5 bg-surface/90 border-teal/35">
+            <div className="flex items-center justify-between pb-3 border-b border-hairline font-mono text-[10px] tracking-[0.22em] uppercase text-teal">
+              <span className="flex items-center gap-2">
+                <Globe className="w-3.5 h-3.5" />
+                <span>LIVE REAL DATA (HACKER NEWS)</span>
+              </span>
+              <span className="px-1.5 py-0.5 border border-teal/40 bg-teal/10 rounded text-[8px]">
+                REAL
+              </span>
+            </div>
+
+            <form onSubmit={handleIngestLive} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="live-name-input"
+                  className="block font-mono text-[10px] tracking-[0.2em] uppercase text-content-muted mb-2"
+                >
+                  Dataset Title
+                </label>
+                <input
+                  id="live-name-input"
+                  type="text"
+                  value={liveName}
+                  onChange={(e) => setLiveName(e.target.value)}
+                  className="w-full bg-raised border border-hairline rounded px-3 py-2 font-mono text-xs text-content focus:outline-none focus:border-teal"
+                  required
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="live-query-input"
+                  className="block font-mono text-[10px] tracking-[0.2em] uppercase text-content-muted mb-2"
+                >
+                  Topic Filter (Optional)
+                </label>
+                <input
+                  id="live-query-input"
+                  type="text"
+                  placeholder="Blank = all tech, or e.g. AI, Rust, Security"
+                  value={liveQuery}
+                  onChange={(e) => setLiveQuery(e.target.value)}
+                  className="w-full bg-raised border border-hairline rounded px-3 py-2 font-mono text-xs text-content placeholder-content-muted/60 focus:outline-none focus:border-teal"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="live-days-range"
+                    className="block font-mono text-[10px] tracking-[0.16em] uppercase text-content-muted mb-2"
+                  >
+                    Window: {liveDays}d
+                  </label>
+                  <input
+                    id="live-days-range"
+                    type="range"
+                    min="7"
+                    max="45"
+                    step="7"
+                    value={liveDays}
+                    onChange={(e) => setLiveDays(Number(e.target.value))}
+                    className="w-full accent-teal"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="live-posts-range"
+                    className="block font-mono text-[10px] tracking-[0.16em] uppercase text-content-muted mb-2"
+                  >
+                    Max Posts: {liveMaxPosts}
+                  </label>
+                  <input
+                    id="live-posts-range"
+                    type="range"
+                    min="120"
+                    max="500"
+                    step="40"
+                    value={liveMaxPosts}
+                    onChange={(e) => setLiveMaxPosts(Number(e.target.value))}
+                    className="w-full accent-teal"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={ingestingLive}
+                className="w-full py-2.5 bg-teal hover:bg-teal-light text-base font-mono font-bold text-[11px] tracking-[0.2em] uppercase transition-colors disabled:opacity-40 flex items-center justify-center gap-2 rounded shadow-sm"
+              >
+                {ingestingLive ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>FETCHING LIVE FEED...</span>
+                  </>
+                ) : (
+                  <>
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>INGEST LIVE REAL DATA</span>
+                  </>
+                )}
+              </button>
+            </form>
+          </TiltCard>
+        </AnimatedItem>
+
         {/* Upload Real Dataset */}
         <AnimatedItem>
           <TiltCard maxTilt={3} className="p-6 sm:p-8 space-y-5 bg-surface/90">

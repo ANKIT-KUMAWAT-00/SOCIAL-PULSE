@@ -28,3 +28,10 @@ class SyntheticDatasetRequest(BaseModel):
     num_users: int = 80
     topics_count: int = 5
     outlier_ratio: float = 0.08
+
+
+class LiveIngestRequest(BaseModel):
+    name: str = "Hacker News Live Tech & Science Discourse"
+    query: str = ""
+    days_back: int = 28
+    max_posts: int = 350

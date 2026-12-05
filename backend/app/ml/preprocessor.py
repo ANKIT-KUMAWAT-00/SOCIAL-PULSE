@@ -19,7 +19,16 @@ STOPWORDS = {
     "we", "we'd", "we'll", "we're", "we've", "were", "weren't", "what", "what's", "when", "when's",
     "where", "where's", "which", "while", "who", "who's", "whom", "why", "why's", "with", "won't",
     "would", "wouldn't", "you", "you'd", "you'll", "you're", "you've", "your", "yours", "yourself",
-    "yourselves", "just", "like", "get", "got", "also", "one", "new", "team", "using"
+    "yourselves", "just", "like", "get", "got", "also", "one", "new", "team", "using",
+    "can", "right", "time", "much", "really", "people", "seems", "thats", "think",
+    "know", "make", "made", "good", "well", "still", "even", "going", "way", "want",
+    "need", "actually", "something", "thing", "things", "lot", "many", "use", "used",
+    "work", "working", "look", "see", "say", "said", "will", "dont", "didnt", "cant",
+    "isnt", "arent", "wont", "youre", "theyre", "ive", "heres", "two", "first",
+    "great", "better", "pretty", "probably", "maybe", "sure", "around", "might",
+    "every", "point", "case", "year", "years", "day", "days", "pretty", "much",
+    "already", "always", "never", "since", "though", "enough", "without", "another",
+    "back", "take", "keep", "find", "give", "come", "feel", "mean", "tried", "trying"
 }
 
 def clean_social_text(text: str) -> str:
