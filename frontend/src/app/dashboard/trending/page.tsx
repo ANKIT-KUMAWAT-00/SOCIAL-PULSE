@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useRouter } from "next/navigation";
 import {
   TrendingUp,
   TrendingDown,
@@ -8,77 +9,34 @@ import {
   Flame,
   RefreshCw,
   Heart,
-  MessageSquare,
-  Share2,
-  Users,
-  Calendar,
   BarChart2,
-  Activity,
-  ArrowRight,
   Zap,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { TrendingTopicItem } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
 import { TiltCard } from "@/components/ui/TiltCard";
-import { CountUp } from "@/components/ui/CountUp";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
-import { PostDetailModal } from "@/components/ui/PostDetailModal";
+import { buildSmoothPath, momentumBadgeStyle, movingAverage } from "@/lib/trendingUtils";
 
 type ChartMode = "smoothed" | "windows" | "raw";
 type SortMode = "growth" | "score" | "volume" | "engagement";
 type StatusFilter = "ALL" | "SURGING" | "RISING" | "STEADY" | "COOLING";
 
-function movingAverage(values: number[], windowSize = 3): number[] {
-  return values.map((_, idx) => {
-    const start = Math.max(0, idx - Math.floor(windowSize / 2));
-    const end = Math.min(values.length, idx + Math.ceil(windowSize / 2));
-    const slice = values.slice(start, end);
-    return slice.reduce((a, b) => a + b, 0) / Math.max(1, slice.length);
-  });
-}
-
-function buildSmoothPath(pts: { x: number; y: number }[]): string {
-  if (pts.length === 0) return "";
-  if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
-  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i];
-    const p1 = pts[i + 1];
-    const cx = ((p0.x + p1.x) / 2).toFixed(1);
-    d += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
-  }
-  return d;
-}
-
-function momentumBadgeStyle(status?: string) {
-  switch (status) {
-    case "SURGING":
-      return "border-teal/50 text-teal bg-teal/10";
-    case "RISING":
-      return "border-ion/50 text-ion bg-ion/10";
-    case "COOLING":
-      return "border-rose/50 text-rose bg-rose/10";
-    default:
-      return "border-amber/50 text-amber bg-amber/10";
-  }
-}
-
 export default function TrendingTopicsPage() {
+  const router = useRouter();
   const { selectedDatasetId, liveVersion } = useDataset();
   const [topics, setTopics] = useState<TrendingTopicItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedTopicId, setSelectedTopicId] = useState<number | null>(null);
+  const [focusedTopicId, setFocusedTopicId] = useState<number | null>(null);
   const [hiddenTopicIds, setHiddenTopicIds] = useState<Set<number>>(new Set());
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [chartMode, setChartMode] = useState<ChartMode>("smoothed");
   const [sortMode, setSortMode] = useState<SortMode>("growth");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
-  const [activePostId, setActivePostId] = useState<string | null>(null);
 
-  const detailRef = useRef<HTMLDivElement>(null);
   const silentRef = useRef(false);
 
   const loadTrending = useCallback(async () => {
@@ -90,7 +48,7 @@ export default function TrendingTopicsPage() {
       const res = await api.getTrendingTopics(selectedDatasetId ?? undefined);
       setTopics(res.trending_topics);
       if (!silent) setHiddenTopicIds(new Set());
-      setSelectedTopicId((prev) => {
+      setFocusedTopicId((prev) => {
         if (prev !== null && res.trending_topics.some((t) => t.topic_id === prev)) return prev;
         return res.trending_topics.length > 0 ? res.trending_topics[0].topic_id : null;
       });
@@ -128,20 +86,9 @@ export default function TrendingTopicsPage() {
     });
   }, [topics, sortMode, statusFilter]);
 
-  const selectedTopic = useMemo(() => {
-    return (
-      topics.find((t) => t.topic_id === selectedTopicId) ||
-      sortedTopics[0] ||
-      topics[0] ||
-      null
-    );
-  }, [topics, sortedTopics, selectedTopicId]);
-
-  const handleInspectTopic = (topicId: number) => {
-    setSelectedTopicId(topicId);
-    requestAnimationFrame(() => {
-      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+  const openTopicPage = (topicId: number) => {
+    const query = selectedDatasetId ? `?dataset_id=${selectedDatasetId}` : "";
+    router.push(`/dashboard/trending/${topicId}${query}`);
   };
 
   const toggleTopicVisibility = (id: number) => {
@@ -216,11 +163,6 @@ export default function TrendingTopicsPage() {
   const padX = 42;
   const padY = 24;
 
-  const detailTimeline = selectedTopic?.temporal_volume || [];
-  const detailRaw = detailTimeline.map((d) => d.count);
-  const detailSmooth = movingAverage(detailRaw, 3);
-  const detailMax = Math.max(1, ...detailRaw);
-
   return (
     <PageTransition className="space-y-8 max-w-[1400px] mx-auto">
       {/* Header */}
@@ -254,7 +196,7 @@ export default function TrendingTopicsPage() {
           <AnimatedItem>
             <TiltCard
               maxTilt={4}
-              onClick={() => handleInspectTopic(fastestRising.topic_id)}
+              onClick={() => openTopicPage(fastestRising.topic_id)}
               className="p-5 bg-surface/90 cursor-pointer"
             >
               <div className="flex items-center justify-between mb-2">
@@ -283,7 +225,7 @@ export default function TrendingTopicsPage() {
           <AnimatedItem>
             <TiltCard
               maxTilt={4}
-              onClick={() => handleInspectTopic(volumeLeader.topic_id)}
+              onClick={() => openTopicPage(volumeLeader.topic_id)}
               className="p-5 bg-surface/90 cursor-pointer"
             >
               <div className="flex items-center justify-between mb-2">
@@ -310,7 +252,7 @@ export default function TrendingTopicsPage() {
           <AnimatedItem>
             <TiltCard
               maxTilt={4}
-              onClick={() => handleInspectTopic(engagementLeader.topic_id)}
+              onClick={() => openTopicPage(engagementLeader.topic_id)}
               className="p-5 bg-surface/90 cursor-pointer"
             >
               <div className="flex items-center justify-between mb-2">
@@ -370,19 +312,16 @@ export default function TrendingTopicsPage() {
         </div>
       </AnimatedItem>
 
-      {/* Topic Cards Grid (Tiles on Top) */}
+      {/* Topic Cards Grid (Click any tile to open dedicated topic page) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {sortedTopics.map((t, idx) => {
           const isPositive = t.growth_rate >= 0;
-          const isSelected = selectedTopic?.topic_id === t.topic_id;
           return (
             <AnimatedItem key={t.topic_id}>
               <TiltCard
                 maxTilt={4}
-                onClick={() => handleInspectTopic(t.topic_id)}
-                className={`p-6 flex flex-col justify-between space-y-4 bg-surface/90 cursor-pointer ${
-                  isSelected ? "border-ion ring-1 ring-ion/40" : ""
-                }`}
+                onClick={() => openTopicPage(t.topic_id)}
+                className="p-6 flex flex-col justify-between space-y-4 bg-surface/90 cursor-pointer hover:border-ion/60 transition-colors"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -459,9 +398,7 @@ export default function TrendingTopicsPage() {
                 <div className="pt-3 border-t border-hairline space-y-2">
                   <div className="flex items-center justify-between font-mono text-[9px] tracking-[0.18em] uppercase text-content-muted">
                     <span>PEAK: {t.peak_date || "—"} ({t.peak_count ?? 0}p)</span>
-                    <span className="text-ion">
-                      {isSelected ? "INSPECTING ▼" : "CLICK FOR DETAILS ↓"}
-                    </span>
+                    <span className="text-ion">OPEN TOPIC DETAILS →</span>
                   </div>
                   {t.temporal_volume.length > 0 && (
                     <div className="flex items-end gap-0.5 h-10 w-full pt-1">
@@ -490,273 +427,7 @@ export default function TrendingTopicsPage() {
         })}
       </div>
 
-      {/* Selected Topic Full Description & Posts Inspector */}
-      {selectedTopic && (
-        <div ref={detailRef} className="scroll-mt-4">
-          <AnimatedItem>
-            <div className="glass-panel rounded-xl p-6 sm:p-8 space-y-6 border-ion/30">
-              {/* Detail Header */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-hairline">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span
-                      className="w-3 h-3 rounded-full"
-                      style={{ backgroundColor: selectedTopic.color }}
-                    />
-                    <span
-                      className={`px-2 py-0.5 font-mono text-[9px] tracking-[0.2em] uppercase border rounded ${momentumBadgeStyle(
-                        selectedTopic.momentum_status
-                      )}`}
-                    >
-                      {selectedTopic.momentum_status || "STEADY"}
-                    </span>
-                    <span className="font-mono text-[10px] text-content-muted uppercase">
-                      TREND SCORE: <strong className="text-content">{selectedTopic.trending_score ?? 0}</strong>
-                    </span>
-                  </div>
-                  <h2 className="font-display text-lg sm:text-xl tracking-wide uppercase text-content">
-                    {selectedTopic.topic_name}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-content-muted leading-relaxed">
-                    Clustering{" "}
-                    <strong className="text-content">{selectedTopic.post_count}</strong> posts across{" "}
-                    <strong className="text-content">{selectedTopic.unique_authors ?? 0}</strong> contributors
-                    {selectedTopic.top_keywords.length > 0 && (
-                      <>
-                        {" "}around{" "}
-                        <span className="font-mono text-ion">
-                          {selectedTopic.top_keywords.slice(0, 5).map((k) => `#${k}`).join(", ")}
-                        </span>
-                      </>
-                    )}
-                    {selectedTopic.peak_date
-                      ? ` — peaking on ${selectedTopic.peak_date} (${selectedTopic.peak_count ?? 0} posts).`
-                      : "."}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-4 font-mono shrink-0">
-                  <div className="text-right">
-                    <div className="text-[9px] tracking-wider text-content-muted uppercase">
-                      PERIOD GROWTH
-                    </div>
-                    <div
-                      className={`text-2xl font-bold tabular-nums ${
-                        selectedTopic.growth_rate >= 0 ? "text-teal" : "text-rose"
-                      }`}
-                    >
-                      {selectedTopic.growth_rate >= 0
-                        ? `+${selectedTopic.growth_rate}%`
-                        : `${selectedTopic.growth_rate}%`}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Detail KPI Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                <div className="p-3.5 bg-raised/70 border border-hairline rounded-lg">
-                  <div className="font-mono text-[9px] text-content-muted uppercase">EARLY → RECENT</div>
-                  <div className="font-mono text-sm font-bold text-content mt-1 flex items-center gap-1.5 tabular-nums">
-                    <span>{selectedTopic.early_window_count ?? 0}</span>
-                    <ArrowRight className="w-3 h-3 text-ion" />
-                    <span className="text-ion">{selectedTopic.recent_window_count ?? 0}</span>
-                  </div>
-                </div>
-                <div className="p-3.5 bg-raised/70 border border-hairline rounded-lg">
-                  <div className="font-mono text-[9px] text-content-muted uppercase flex items-center gap-1">
-                    <Calendar className="w-3 h-3 text-amber" /> PEAK SPIKE
-                  </div>
-                  <div className="font-mono text-sm font-bold text-content mt-1 tabular-nums">
-                    {selectedTopic.peak_date || "—"} ({selectedTopic.peak_count ?? 0}p)
-                  </div>
-                </div>
-                <div className="p-3.5 bg-raised/70 border border-hairline rounded-lg">
-                  <div className="font-mono text-[9px] text-content-muted uppercase flex items-center gap-1">
-                    <Users className="w-3 h-3 text-teal" /> AUTHORS
-                  </div>
-                  <div className="font-mono text-sm font-bold text-content mt-1 tabular-nums">
-                    <CountUp value={selectedTopic.unique_authors ?? 0} />
-                  </div>
-                </div>
-                <div className="p-3.5 bg-raised/70 border border-hairline rounded-lg">
-                  <div className="font-mono text-[9px] text-content-muted uppercase flex items-center gap-1">
-                    <Heart className="w-3 h-3 text-rose" /> TOTAL LIKES
-                  </div>
-                  <div className="font-mono text-sm font-bold text-content mt-1 tabular-nums">
-                    <CountUp value={selectedTopic.total_likes ?? 0} />
-                  </div>
-                </div>
-                <div className="p-3.5 bg-raised/70 border border-hairline rounded-lg">
-                  <div className="font-mono text-[9px] text-content-muted uppercase flex items-center gap-1">
-                    <MessageSquare className="w-3 h-3 text-ion" /> COMMENTS
-                  </div>
-                  <div className="font-mono text-sm font-bold text-content mt-1 tabular-nums">
-                    <CountUp value={selectedTopic.total_comments ?? 0} />
-                  </div>
-                </div>
-                <div className="p-3.5 bg-raised/70 border border-hairline rounded-lg">
-                  <div className="font-mono text-[9px] text-content-muted uppercase flex items-center gap-1">
-                    <Share2 className="w-3 h-3 text-violet" /> SHARES
-                  </div>
-                  <div className="font-mono text-sm font-bold text-content mt-1 tabular-nums">
-                    <CountUp value={selectedTopic.total_shares ?? 0} />
-                  </div>
-                </div>
-              </div>
-
-              {/* Focused Topic Volume Bar + Community Drivers + Top Viral Posts */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Left: Timeline + Community Breakdown */}
-                <div className="lg:col-span-5 space-y-5">
-                  <div className="p-4 bg-raised/60 border border-hairline rounded-lg space-y-3">
-                    <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-content-muted flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5 text-ion" />
-                        DAILY POST CADENCE & TRENDLINE
-                      </span>
-                      <span>AVG {selectedTopic.avg_engagement ?? 0} ENG/POST</span>
-                    </div>
-
-                    {detailTimeline.length > 0 && (
-                      <svg viewBox="0 0 420 120" className="w-full h-28">
-                        {detailTimeline.map((pt, i) => {
-                          const barW = Math.max(3, 380 / detailTimeline.length - 2);
-                          const x = 16 + (i / Math.max(1, detailTimeline.length)) * 388;
-                          const h = (pt.count / detailMax) * 86;
-                          return (
-                            <rect
-                              key={i}
-                              x={x}
-                              y={98 - h}
-                              width={barW}
-                              height={Math.max(1, h)}
-                              rx={1.5}
-                              fill={selectedTopic.color}
-                              fillOpacity={0.35}
-                            />
-                          );
-                        })}
-                        <path
-                          d={buildSmoothPath(
-                            detailSmooth.map((v, i) => ({
-                              x: 20 + (i / Math.max(1, detailSmooth.length - 1)) * 384,
-                              y: 98 - (v / detailMax) * 86,
-                            }))
-                          )}
-                          fill="none"
-                          stroke={selectedTopic.color}
-                          strokeWidth={2}
-                        />
-                        <text x="16" y="114" fill="#8C9BB0" fontSize="8" fontFamily="monospace">
-                          {detailTimeline[0]?.date}
-                        </text>
-                        <text
-                          x="404"
-                          y="114"
-                          textAnchor="end"
-                          fill="#8C9BB0"
-                          fontSize="8"
-                          fontFamily="monospace"
-                        >
-                          {detailTimeline[detailTimeline.length - 1]?.date}
-                        </text>
-                      </svg>
-                    )}
-                  </div>
-
-                  {/* Community Drivers */}
-                  <div className="p-4 bg-raised/60 border border-hairline rounded-lg space-y-3">
-                    <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-content-muted">
-                      COMMUNITY DRIVERS OF THIS TREND
-                    </div>
-                    {selectedTopic.top_communities && selectedTopic.top_communities.length > 0 ? (
-                      <div className="space-y-2.5">
-                        {selectedTopic.top_communities.map((comm) => (
-                          <div key={comm.community_id} className="space-y-1 font-mono text-[11px]">
-                            <div className="flex justify-between">
-                              <span className="text-content flex items-center gap-1.5 truncate">
-                                <span
-                                  className="w-2 h-2 rounded-full"
-                                  style={{ backgroundColor: comm.color }}
-                                />
-                                {comm.name}
-                              </span>
-                              <span className="text-content-muted tabular-nums">
-                                {comm.share_pct}% ({comm.count}p)
-                              </span>
-                            </div>
-                            <div className="h-1.5 bg-base rounded-full overflow-hidden">
-                              <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `${Math.max(4, comm.share_pct)}%`,
-                                  backgroundColor: comm.color,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="font-mono text-xs text-content-muted">
-                        Community attribution not computed yet.
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Right: Top Viral Posts Driving the Trend */}
-                <div className="lg:col-span-7 space-y-3">
-                  <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-content-muted">
-                    TOP ENGAGING POSTS DRIVING THIS TREND
-                  </div>
-                  {selectedTopic.top_posts && selectedTopic.top_posts.length > 0 ? (
-                    <div className="space-y-3">
-                      {selectedTopic.top_posts.map((post) => (
-                        <button
-                          key={post.post_id}
-                          type="button"
-                          onClick={() => setActivePostId(post.post_id)}
-                          className="w-full text-left p-4 bg-raised/70 border border-hairline hover:border-ion/60 rounded-lg space-y-2 transition-colors group"
-                        >
-                          <div className="flex items-center justify-between font-mono text-[10px] text-content-muted">
-                            <span className="text-ion font-semibold">@{post.author}</span>
-                            <span className="flex items-center gap-2">
-                              <span>{post.date}</span>
-                              <span className="text-ion opacity-80 group-hover:opacity-100">
-                                READ FULL →
-                              </span>
-                            </span>
-                          </div>
-                          <p className="text-xs text-content leading-relaxed">"{post.text}"</p>
-                          <div className="flex items-center gap-4 pt-1 border-t border-hairline font-mono text-[10px] text-content-muted tabular-nums">
-                            <span className="flex items-center gap-1">
-                              <Heart className="w-3 h-3 text-rose" /> {post.likes}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <MessageSquare className="w-3 h-3 text-ion" /> {post.comments}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Share2 className="w-3 h-3 text-teal" /> {post.shares}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-6 bg-raised/50 border border-hairline rounded-lg text-center font-mono text-xs text-content-muted">
-                      No posts available for this topic.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </AnimatedItem>
-        </div>
-      )}
-
-      {/* Multi-Topic Trend Trajectory Visualization (Graph below Description) */}
+      {/* Multi-Topic Trend Trajectory Visualization */}
       {allDates.length > 1 && (
         <AnimatedItem>
           <div className="glass-panel rounded-xl p-6 space-y-5">
@@ -766,7 +437,7 @@ export default function TrendingTopicsPage() {
                   TOPIC MOMENTUM TRAJECTORIES
                 </h2>
                 <p className="font-mono text-[10px] text-content-muted mt-1">
-                  SMOOTHED 3-DAY VELOCITY WAVES & EARLY VS. RECENT WINDOW COMPARISON (CLICK TOPIC TO FOCUS)
+                  SMOOTHED 3-DAY VELOCITY WAVES & EARLY VS. RECENT WINDOW COMPARISON (CLICK LEGEND TO HIGHLIGHT)
                 </p>
               </div>
 
@@ -797,18 +468,16 @@ export default function TrendingTopicsPage() {
             <div className="flex flex-wrap gap-2">
               {topChartTopics.map((t) => {
                 const isHidden = hiddenTopicIds.has(t.topic_id);
-                const isSelected = selectedTopic?.topic_id === t.topic_id;
+                const isSelected = focusedTopicId === t.topic_id;
                 return (
                   <button
                     key={t.topic_id}
                     onClick={() => {
-                      if (isHidden) {
-                        toggleTopicVisibility(t.topic_id);
-                      }
-                      setSelectedTopicId(t.topic_id);
+                      if (isHidden) toggleTopicVisibility(t.topic_id);
+                      setFocusedTopicId(t.topic_id);
                     }}
                     onDoubleClick={() => toggleTopicVisibility(t.topic_id)}
-                    title="Click to highlight topic, double-click to hide/show"
+                    title="Click to highlight curve, double-click to hide/show"
                     className={`px-2.5 py-1 font-mono text-[9px] tracking-wider uppercase flex items-center gap-1.5 border rounded transition-all ${
                       isHidden
                         ? "border-hairline text-content-muted opacity-40"
@@ -828,7 +497,6 @@ export default function TrendingTopicsPage() {
             </div>
 
             {chartMode === "windows" ? (
-              /* Early vs Recent Window Comparison Bars */
               <div className="space-y-4 py-2">
                 {topChartTopics.map((t) => {
                   const early = t.early_window_count ?? 0;
@@ -842,7 +510,7 @@ export default function TrendingTopicsPage() {
                   return (
                     <div
                       key={t.topic_id}
-                      onClick={() => setSelectedTopicId(t.topic_id)}
+                      onClick={() => openTopicPage(t.topic_id)}
                       className="p-3 bg-raised/60 border border-hairline hover:border-ion/50 rounded-lg cursor-pointer transition-colors space-y-2"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
@@ -897,7 +565,6 @@ export default function TrendingTopicsPage() {
                 })}
               </div>
             ) : (
-              /* Smoothed or Raw Multi-Topic SVG Chart */
               <div className="relative w-full overflow-x-auto">
                 <svg
                   viewBox={`0 0 ${svgW} ${svgH}`}
@@ -932,7 +599,6 @@ export default function TrendingTopicsPage() {
                     );
                   })}
 
-                  {/* Vertical Midpoint Split Marker (Early vs Recent Boundary) */}
                   {allDates.length >= 4 && (
                     <g>
                       <line
@@ -965,7 +631,7 @@ export default function TrendingTopicsPage() {
                         y: padY + (svgH - padY * 2) * (1 - v / maxSeriesY),
                       }));
 
-                      const isFocused = !selectedTopic || selectedTopic.topic_id === t.topic_id;
+                      const isFocused = !focusedTopicId || focusedTopicId === t.topic_id;
                       const pathStr = buildSmoothPath(pts);
                       const baseY = svgH - padY;
                       const areaStr =
@@ -1056,13 +722,6 @@ export default function TrendingTopicsPage() {
           </div>
         </AnimatedItem>
       )}
-
-      <PostDetailModal
-        postId={activePostId}
-        datasetId={selectedDatasetId}
-        onClose={() => setActivePostId(null)}
-        onSelectPost={(pid) => setActivePostId(pid)}
-      />
     </PageTransition>
   );
 }
