@@ -95,17 +95,17 @@ function buildConstellationLayout(
     const name = meta?.name || members[0]?.community_name || `Cluster #${cid + 1}`;
     const color = meta?.color || members[0]?.color || "#4FA3E0";
 
-    // Spherical Fibonacci distribution across shells (larger communities closer to visual core)
+    // Spherical Fibonacci distribution compact enough that all 80+ communities fill viewport edge-to-edge
     let center = new THREE.Vector3(0, 0, 0);
     if (totalComms > 1) {
       const yNorm = 1 - (rankIdx / Math.max(1, totalComms - 1)) * 2;
       const rPlane = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
       const theta = goldenAngle * rankIdx;
-      const shellRadius = 11.5 + Math.min(14, rankIdx * 0.42);
+      const shellRadius = 8.2 + Math.min(11.5, rankIdx * 0.24);
       center = new THREE.Vector3(
-        Math.cos(theta) * rPlane * shellRadius,
-        yNorm * shellRadius * 0.72,
-        Math.sin(theta) * rPlane * shellRadius
+        Math.cos(theta) * rPlane * shellRadius * 1.25,
+        yNorm * shellRadius * 0.78,
+        Math.sin(theta) * rPlane * shellRadius * 1.1
       );
     }
 
@@ -125,7 +125,7 @@ function buildConstellationLayout(
       return v;
     });
 
-    const clusterRadius = Math.max(2.4, Math.min(6.8, 1.8 + Math.sqrt(members.length) * 0.85));
+    const clusterRadius = Math.max(2.1, Math.min(5.6, 1.5 + Math.sqrt(members.length) * 0.72));
 
     members.forEach((m, i) => {
       let offset: THREE.Vector3;
@@ -213,9 +213,9 @@ function GraphWorld({
     return adj;
   }, [nodes, edges]);
 
-  // Show floating real-name badges for top communities (or selected community)
+  // Show floating real-name badges across major communities (up to 28 visible in huge graph)
   const popupConstellations = useMemo(() => {
-    const major = constellations.filter((c) => c.memberCount >= 2).slice(0, 14);
+    const major = constellations.slice(0, 28);
     if (
       selectedCommunity !== null &&
       !major.some((c) => c.id === selectedCommunity)
@@ -244,7 +244,7 @@ function GraphWorld({
       });
   }, [nodes, nodePositions, selectedCommunity]);
 
-  // Curved 3D volumetric pipeline segments + animated flow pulses
+  // Curved 3D volumetric pipeline segments (all real edges + cross-community shared-topic bridge arcs) + animated flow pulses
   const { edgeSegments, pulseCurves } = useMemo(() => {
     const segs: EdgeSegmentMeta[] = [];
     const pulses: {
@@ -258,20 +258,49 @@ function GraphWorld({
       tgtComm: number;
     }[] = [];
 
-    const stepsPerEdge = edges.length > 650 ? 4 : 6;
+    // Combine real interaction edges + cross-community shared-topic hub pipelines so all constellations interconnect visibly
+    const combinedEdges: { source: string; target: string; isTopicBridge?: boolean }[] = edges.map((e) => ({
+      source: e.source,
+      target: e.target,
+    }));
 
-    edges.forEach((e, idx) => {
+    const topicHubs = new Map<string, NetworkNode[]>();
+    const bestNodePerComm = new Map<number, NetworkNode>();
+    nodes.forEach((n) => {
+      const cur = bestNodePerComm.get(n.community_id);
+      if (!cur || (n.pagerank || 0) > (cur.pagerank || 0)) {
+        bestNodePerComm.set(n.community_id, n);
+      }
+    });
+    bestNodePerComm.forEach((hub) => {
+      const topicKey = hub.primary_topic || "General";
+      if (!topicHubs.has(topicKey)) topicHubs.set(topicKey, []);
+      topicHubs.get(topicKey)!.push(hub);
+    });
+    topicHubs.forEach((hubList) => {
+      for (let i = 0; i < hubList.length - 1; i++) {
+        const a = hubList[i];
+        const b = hubList[i + 1];
+        combinedEdges.push({ source: a.id, target: b.id, isTopicBridge: true });
+        if (i + 2 < hubList.length && i % 2 === 0) {
+          combinedEdges.push({ source: a.id, target: hubList[i + 2].id, isTopicBridge: true });
+        }
+      }
+    });
+
+    const stepsPerEdge = combinedEdges.length > 900 ? 3 : 5;
+
+    combinedEdges.forEach((e, idx) => {
       const src = nodeMap.get(e.source);
       const tgt = nodeMap.get(e.target);
       const p1 = nodePositions.get(e.source);
       const p2 = nodePositions.get(e.target);
       if (!src || !tgt || !p1 || !p2) return;
 
-      const isBridge = src.community_id !== tgt.community_id;
+      const isBridge = src.community_id !== tgt.community_id || Boolean(e.isTopicBridge);
       const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
       const dist = p1.distanceTo(p2);
-      // Bridges arch gracefully outward/upward above inner nodes
-      mid.y += dist * (isBridge ? 0.24 : 0.16);
+      mid.y += dist * (isBridge ? 0.22 : 0.16);
 
       const curve = new THREE.CatmullRomCurve3([p1.clone(), mid, p2.clone()]);
       const pts = curve.getPoints(stepsPerEdge);
@@ -286,7 +315,7 @@ function GraphWorld({
         const len = Math.max(0.001, dir.length());
         const quat = new THREE.Quaternion().setFromUnitVectors(_up, dir.normalize());
         const baseColor = isBridge
-          ? c1.clone().lerp(new THREE.Color("#E8EEF6"), 0.35).lerp(c2, i / pts.length)
+          ? c1.clone().lerp(new THREE.Color("#4FA3E0"), 0.45).lerp(c2, i / pts.length)
           : c1.clone().lerp(c2, i / pts.length);
 
         segs.push({
@@ -303,12 +332,12 @@ function GraphWorld({
         });
       }
 
-      if (pulses.length < 130) {
+      if (pulses.length < 240) {
         pulses.push({
           curve,
-          speed: (isBridge ? 0.28 : 0.2) + (idx % 5) * 0.04,
-          offset: (idx % 17) / 17,
-          color: isBridge ? new THREE.Color("#E8EEF6") : c1.clone().lerp(new THREE.Color("#FFFFFF"), 0.35),
+          speed: (isBridge ? 0.26 : 0.2) + (idx % 6) * 0.035,
+          offset: (idx % 19) / 19,
+          color: isBridge ? new THREE.Color("#E8EEF6") : c1.clone().lerp(new THREE.Color("#FFFFFF"), 0.4),
           srcId: src.id,
           tgtId: tgt.id,
           srcComm: src.community_id,
@@ -318,7 +347,7 @@ function GraphWorld({
     });
 
     return { edgeSegments: segs, pulseCurves: pulses };
-  }, [edges, nodeMap, nodePositions]);
+  }, [edges, nodes, nodeMap, nodePositions]);
 
   // Smooth camera fly-to when community filter changes or resetSignal increments
   useEffect(() => {
@@ -335,7 +364,7 @@ function GraphWorld({
 
   useEffect(() => {
     if (resetSignal > 0) {
-      targetCamPos.current = new THREE.Vector3(0, 10, 44);
+      targetCamPos.current = new THREE.Vector3(0, 7, 29);
       targetControlTarget.current = new THREE.Vector3(0, 0, 0);
     }
   }, [resetSignal]);
@@ -949,9 +978,9 @@ export function NetworkGraph3D({
       {!view2D ? (
         <SceneShell
           className="w-full h-full cursor-grab active:cursor-grabbing"
-          camera={{ position: [0, 10, 44], fov: 46 }}
+          camera={{ position: [0, 7, 29], fov: 56 }}
           background="#07090D"
-          shadowY={-22}
+          shadowY={-20}
         >
           <GraphWorld
             nodes={nodes}

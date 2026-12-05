@@ -317,3 +317,16 @@ def test_live_sync_status_and_incremental_upsert():
         assert updated2 == 1
     finally:
         assert client.delete(f"/api/datasets/{temp_id}").status_code == 200
+
+
+def test_community_rays_endpoint():
+    """Verify /api/analytics/community-rays returns real per-community telemetry streams."""
+    res = client.get("/api/analytics/community-rays")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total_communities"] > 0
+    assert len(data["rays"]) == data["total_communities"]
+    first = data["rays"][0]
+    assert first["name"] and not first["name"].startswith("Community #")
+    assert isinstance(first["temporal_volume"], list)
+    assert "growth_rate" in first and "top_topic_name" in first

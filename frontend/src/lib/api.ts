@@ -9,7 +9,8 @@ import {
   TopicCommunityMatrixData,
   MLExperiment,
   PostDetail,
-  LiveSyncStatus
+  LiveSyncStatus,
+  CommunityRaysData,
 } from "@/types";
 
 export const API_BASE =
@@ -130,6 +131,10 @@ export const api = {
       `/analytics/post-detail?post_id=${encodeURIComponent(postId)}${
         datasetId ? `&dataset_id=${datasetId}` : ""
       }`
+    ),
+  getCommunityRays: (datasetId?: number) =>
+    fetchJson<CommunityRaysData>(
+      `/analytics/community-rays${datasetId ? `?dataset_id=${datasetId}` : ""}`
     ),
 
   // ML Experiments

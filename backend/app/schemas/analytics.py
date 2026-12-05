@@ -86,3 +86,30 @@ class PostDetailResponse(BaseModel):
     article_blocks: List[Dict[str, Any]] = []
     replies: List[Dict[str, Any]] = []
     related_posts: List[Dict[str, Any]] = []
+
+
+class CommunityRayItem(BaseModel):
+    community_id: int
+    name: str
+    color: str
+    member_count: int
+    internal_density: float = 0.0
+    post_count: int = 0
+    engagement_score: int = 0
+    growth_rate: float = 0.0
+    momentum_status: str = "STEADY"
+    top_topic_id: Optional[int] = None
+    top_topic_name: str = "General"
+    top_actor: Optional[Dict[str, Any]] = None
+    temporal_volume: List[Dict[str, Any]] = []
+    top_posts: List[Dict[str, Any]] = []
+
+
+class CommunityRaysResponse(BaseModel):
+    dataset_id: int
+    total_posts: int = 0
+    total_users: int = 0
+    total_communities: int = 0
+    rising_count: int = 0
+    cooling_count: int = 0
+    rays: List[CommunityRayItem] = []

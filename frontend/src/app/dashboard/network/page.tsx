@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
 import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
 import {
   Network,
   RefreshCw,
@@ -15,7 +16,7 @@ import {
   Box,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { NetworkGraphData, NetworkNode, TrendingTopicItem } from "@/types";
+import { NetworkGraphData, NetworkNode, CommunityRaysData } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
@@ -37,14 +38,18 @@ const NetworkGraph3D = dynamic(
   }
 );
 
-export default function NetworkPage() {
+function NetworkPageInner() {
+  const searchParams = useSearchParams();
+  const initialCommParam = searchParams.get("community");
   const { selectedDatasetId, liveVersion } = useDataset();
   const [data, setData] = useState<NetworkGraphData | null>(null);
-  const [trendingTopics, setTrendingTopics] = useState<TrendingTopicItem[]>([]);
+  const [raysData, setRaysData] = useState<CommunityRaysData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<NetworkNode | null>(null);
-  const [selectedCommunity, setSelectedCommunity] = useState<number | null>(null);
+  const [selectedCommunity, setSelectedCommunity] = useState<number | null>(
+    initialCommParam !== null ? Number(initialCommParam) : null
+  );
   const [viewMode, setViewMode] = useState<"3d" | "pipeline">("3d");
   const [activePostId, setActivePostId] = useState<string | null>(null);
 
@@ -52,21 +57,25 @@ export default function NetworkPage() {
   const graphTopRef = useRef<HTMLDivElement>(null);
   const infoSectionRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    if (initialCommParam !== null && !Number.isNaN(Number(initialCommParam))) {
+      setSelectedCommunity(Number(initialCommParam));
+      setViewMode("3d");
+    }
+  }, [initialCommParam]);
+
   const loadGraph = useCallback(async () => {
     const silent = silentRef.current;
     silentRef.current = false;
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const [res, trendRes] = await Promise.all([
+      const [res, raysRes] = await Promise.all([
         api.getNetworkGraph(selectedDatasetId ?? undefined),
-        api.getTrendingTopics(selectedDatasetId ?? undefined).catch(() => ({
-          dataset_id: selectedDatasetId ?? 0,
-          trending_topics: [],
-        })),
+        api.getCommunityRays(selectedDatasetId ?? undefined).catch(() => null),
       ]);
       setData(res);
-      setTrendingTopics(trendRes.trending_topics || []);
+      setRaysData(raysRes);
     } catch (err: any) {
       setError(err.message || "Failed to load network graph data.");
     } finally {
@@ -181,7 +190,7 @@ export default function NetworkPage() {
 
         {/* Full-Viewport 3D Constellation OR Interactive Ray Pipeline */}
         {viewMode === "3d" ? (
-          <div className="w-full h-[calc(100vh-9.5rem)] min-h-[580px]">
+          <div className="w-full h-[calc(100vh-8.25rem)] min-h-[640px]">
             <NetworkGraph3D
               nodes={data.nodes}
               edges={data.edges}
@@ -193,14 +202,15 @@ export default function NetworkPage() {
           </div>
         ) : (
           <RayPipelineExplorer
-            topics={trendingTopics}
-            totalPosts={trendingTopics.reduce((acc, t) => acc + t.post_count, 0)}
+            rays={raysData?.rays || []}
+            totalPosts={raysData?.total_posts || 0}
             totalUsers={data.num_nodes}
             totalCommunities={data.communities.length}
+            risingCount={raysData?.rising_count || 0}
+            coolingCount={raysData?.cooling_count || 0}
             datasetId={selectedDatasetId}
             onSelectPost={(pid) => setActivePostId(pid)}
-            title="NETWORK & COMMUNITY RAY PIPELINE"
-            subtitle="CLICK ANY TOPIC/STREAM RAY OR RIGHT CARD TO INSPECT THE TOP DRIVING COMMUNITY"
+            title="ALL-COMMUNITY RAY TELEMETRY PIPELINE"
           />
         )}
       </div>
@@ -413,5 +423,13 @@ export default function NetworkPage() {
         onSelectPost={(pid) => setActivePostId(pid)}
       />
     </PageTransition>
+  );
+}
+
+export default function NetworkPage() {
+  return (
+    <Suspense fallback={<LoadingState label="SYNTHESIZING TOPOLOGICAL NETWORK MANIFOLD..." />}>
+      <NetworkPageInner />
+    </Suspense>
   );
 }

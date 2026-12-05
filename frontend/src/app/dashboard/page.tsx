@@ -13,7 +13,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { OverviewMetrics, TrendingTopicItem } from "@/types";
+import { OverviewMetrics, CommunityRaysData } from "@/types";
 import { useDataset } from "@/context/DatasetContext";
 import { TiltCard } from "@/components/ui/TiltCard";
 import { CountUp } from "@/components/ui/CountUp";
@@ -25,7 +25,7 @@ import { RayPipelineExplorer } from "@/components/charts/RayPipelineExplorer";
 export default function OverviewPage() {
   const { selectedDatasetId, liveVersion } = useDataset();
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
-  const [trendingTopics, setTrendingTopics] = useState<TrendingTopicItem[]>([]);
+  const [raysData, setRaysData] = useState<CommunityRaysData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activePostId, setActivePostId] = useState<string | null>(null);
@@ -37,15 +37,12 @@ export default function OverviewPage() {
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const [data, trendRes] = await Promise.all([
+      const [data, commRays] = await Promise.all([
         api.getOverviewMetrics(selectedDatasetId ?? undefined),
-        api.getTrendingTopics(selectedDatasetId ?? undefined).catch(() => ({
-          dataset_id: selectedDatasetId ?? 0,
-          trending_topics: [],
-        })),
+        api.getCommunityRays(selectedDatasetId ?? undefined).catch(() => null),
       ]);
       setMetrics(data);
-      setTrendingTopics(trendRes.trending_topics || []);
+      setRaysData(commRays);
     } catch (err: any) {
       setError(err.message || "Failed to load overview data from backend.");
     } finally {
@@ -189,14 +186,16 @@ export default function OverviewPage() {
         })}
       </div>
 
-      {/* Interactive Ray Telemetry Pipeline — Click Any Ray for Top Community */}
-      {trendingTopics.length > 0 && (
+      {/* Interactive All-Community Ray Telemetry Pipeline */}
+      {raysData && raysData.rays.length > 0 && (
         <AnimatedItem>
           <RayPipelineExplorer
-            topics={trendingTopics}
-            totalPosts={metrics.total_posts}
-            totalUsers={metrics.total_users}
-            totalCommunities={metrics.discovered_communities}
+            rays={raysData.rays}
+            totalPosts={raysData.total_posts}
+            totalUsers={raysData.total_users}
+            totalCommunities={raysData.total_communities}
+            risingCount={raysData.rising_count}
+            coolingCount={raysData.cooling_count}
             datasetId={selectedDatasetId}
             onSelectPost={(pid) => setActivePostId(pid)}
           />

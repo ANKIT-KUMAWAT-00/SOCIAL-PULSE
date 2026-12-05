@@ -296,3 +296,42 @@ export interface LiveSyncStatus {
   latest_headline: string | null;
   last_error: string | null;
 }
+
+export interface CommunityRayItem {
+  community_id: number;
+  name: string;
+  color: string;
+  member_count: number;
+  internal_density: number;
+  post_count: number;
+  engagement_score: number;
+  growth_rate: number;
+  momentum_status: "SURGING" | "RISING" | "STEADY" | "COOLING" | string;
+  top_topic_id: number | null;
+  top_topic_name: string;
+  top_actor: {
+    username: string;
+    pagerank: number;
+    followers: number;
+  } | null;
+  temporal_volume: { date: string; count: number }[];
+  top_posts: {
+    post_id: string;
+    author: string;
+    text: string;
+    likes: number;
+    comments: number;
+    shares: number;
+    date: string;
+  }[];
+}
+
+export interface CommunityRaysData {
+  dataset_id: number;
+  total_posts: number;
+  total_users: number;
+  total_communities: number;
+  rising_count: number;
+  cooling_count: number;
+  rays: CommunityRayItem[];
+}

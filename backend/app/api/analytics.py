@@ -18,7 +18,9 @@ from app.schemas.analytics import (
     TrendingTopicsResponse,
     TrendingTopicItem,
     TopicCommunityMatrixResponse,
-    PostDetailResponse
+    PostDetailResponse,
+    CommunityRayItem,
+    CommunityRaysResponse,
 )
 from app.ml.cross_analyzer import cross_analyzer
 from app.ml.graph_engine import resolve_community_name_map
@@ -558,4 +560,158 @@ async def get_post_detail(
         article_blocks=article_blocks,
         replies=replies,
         related_posts=related_posts,
+    )
+
+
+@router.get("/community-rays", response_model=CommunityRaysResponse)
+def get_community_rays(
+    dataset_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    if not dataset_id:
+        latest = db.query(Dataset).order_by(Dataset.id.desc()).first()
+        if not latest:
+            return CommunityRaysResponse(dataset_id=0)
+        dataset_id = latest.id
+
+    posts = db.query(SocialPost).filter(SocialPost.dataset_id == dataset_id).all()
+    users = db.query(SocialUser).filter(SocialUser.dataset_id == dataset_id).all()
+    comms = db.query(Community).filter(Community.dataset_id == dataset_id).all()
+    topics = db.query(TopicCluster).filter(TopicCluster.dataset_id == dataset_id).all()
+
+    topic_name_map = {t.cluster_label_id: t.name for t in topics}
+    comm_name_map = resolve_community_name_map(comms, users, posts, topic_name_map)
+
+    user_comm_map = {u.user_id_str: u.community_id for u in users if u.community_id is not None}
+    comm_users_map: Dict[int, list] = defaultdict(list)
+    for u in users:
+        if u.community_id is not None:
+            comm_users_map[u.community_id].append(u)
+
+    comm_posts_map: Dict[int, list] = defaultdict(list)
+    all_dates = set()
+    for p in posts:
+        if p.timestamp:
+            all_dates.add(p.timestamp.date())
+        cid = user_comm_map.get(p.user_id_str)
+        if cid is not None:
+            comm_posts_map[cid].append(p)
+
+    if all_dates:
+        min_d, max_d = min(all_dates), max(all_dates)
+        span_days = (max_d - min_d).days
+        if 0 <= span_days <= 120:
+            timeline_dates = [min_d + timedelta(days=i) for i in range(span_days + 1)]
+        else:
+            timeline_dates = sorted(all_dates)
+    else:
+        timeline_dates = []
+
+    mid_idx = len(timeline_dates) // 2 if len(timeline_dates) >= 2 else 0
+
+    rays: list[CommunityRayItem] = []
+    for c in comms:
+        cid = c.community_label_id
+        c_posts = comm_posts_map.get(cid, [])
+        c_users = comm_users_map.get(cid, [])
+
+        day_counts = Counter()
+        topic_counts = Counter()
+        for p in c_posts:
+            if p.timestamp:
+                day_counts[p.timestamp.date()] += 1
+            if p.topic_cluster_id is not None and p.topic_cluster_id != -1:
+                topic_counts[p.topic_cluster_id] += 1
+
+        temporal_volume = [
+            {"date": d.strftime("%b %d"), "count": day_counts.get(d, 0)}
+            for d in timeline_dates
+        ]
+
+        engagement_score = sum(
+            (p.likes or 0) + 2 * (p.comments or 0) + 3 * (p.shares or 0) for p in c_posts
+        )
+
+        if len(timeline_dates) >= 4:
+            first_half = sum(temporal_volume[i]["count"] for i in range(mid_idx))
+            second_half = sum(temporal_volume[i]["count"] for i in range(mid_idx, len(temporal_volume)))
+            if first_half == 0 and second_half > 0:
+                growth = round(min(380.0, second_half * 24.0 + min(engagement_score * 0.04, 90.0)), 1)
+            elif second_half == 0 and first_half > 0:
+                growth = -round(min(100.0, 45.0 + first_half * 6.0), 1)
+            else:
+                growth = round(max(-100.0, min(380.0, ((second_half - first_half) / max(1, first_half)) * 100.0)), 1)
+        else:
+            growth = round(min(200.0, len(c_posts) * 8.0), 1)
+
+        if growth >= 25.0:
+            momentum_status = "SURGING"
+        elif growth >= 5.0:
+            momentum_status = "RISING"
+        elif growth <= -10.0:
+            momentum_status = "COOLING"
+        else:
+            momentum_status = "STEADY"
+
+        best_tid = topic_counts.most_common(1)[0][0] if topic_counts else None
+        best_topic_name = topic_name_map.get(best_tid, "General") if best_tid is not None else "General"
+
+        top_actor = None
+        if c_users:
+            leader = max(c_users, key=lambda u: (u.pagerank or 0.0, u.follower_count or 0))
+            top_actor = {
+                "username": leader.username,
+                "pagerank": round(leader.pagerank or 0.0, 4),
+                "followers": leader.follower_count or 0,
+            }
+
+        sorted_posts = sorted(
+            c_posts,
+            key=lambda p: ((p.likes or 0) + 2 * (p.comments or 0) + 3 * (p.shares or 0)),
+            reverse=True,
+        )[:4]
+        top_posts = [
+            {
+                "post_id": p.post_id_str,
+                "author": p.user_id_str,
+                "text": p.text,
+                "likes": p.likes or 0,
+                "comments": p.comments or 0,
+                "shares": p.shares or 0,
+                "date": p.timestamp.strftime("%b %d, %Y") if p.timestamp else "N/A",
+            }
+            for p in sorted_posts
+        ]
+
+        rays.append(
+            CommunityRayItem(
+                community_id=cid,
+                name=comm_name_map.get(cid, c.name),
+                color=c.color,
+                member_count=c.member_count,
+                internal_density=round(c.internal_density or 0.0, 3),
+                post_count=len(c_posts),
+                engagement_score=engagement_score,
+                growth_rate=growth,
+                momentum_status=momentum_status,
+                top_topic_id=best_tid,
+                top_topic_name=best_topic_name,
+                top_actor=top_actor,
+                temporal_volume=temporal_volume,
+                top_posts=top_posts,
+            )
+        )
+
+    rays.sort(key=lambda r: (-r.growth_rate, -r.engagement_score, -r.member_count))
+    rising_count = sum(1 for r in rays if r.growth_rate >= 0)
+    cooling_count = sum(1 for r in rays if r.growth_rate < 0)
+
+    return CommunityRaysResponse(
+        dataset_id=dataset_id,
+        total_posts=len(posts),
+        total_users=len(users),
+        total_communities=len(comms),
+        rising_count=rising_count,
+        cooling_count=cooling_count,
+        rays=rays,
     )
