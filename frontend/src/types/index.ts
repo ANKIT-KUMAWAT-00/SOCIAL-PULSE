@@ -227,3 +227,41 @@ export interface MLExperiment {
   metrics_summary: Record<string, any>;
   created_at: string;
 }
+
+export interface PostDetail {
+  post_id: string;
+  dataset_id: number;
+  author: string;
+  text: string;
+  timestamp: string | null;
+  likes: number;
+  comments: number;
+  shares: number;
+  topic_cluster_id: number | null;
+  topic_name: string;
+  topic_color: string;
+  topic_keywords: string[];
+  community_name: string;
+  community_color: string;
+  author_pagerank: number;
+  author_followers: number;
+  item_type: string;
+  story_title: string | null;
+  description: string | null;
+  source_url: string | null;
+  discussion_url: string | null;
+  replies: {
+    id: string;
+    author: string;
+    text: string;
+    date: string;
+  }[];
+  related_posts: {
+    post_id: string;
+    author: string;
+    text: string;
+    likes: number;
+    comments: number;
+    date: string;
+  }[];
+}

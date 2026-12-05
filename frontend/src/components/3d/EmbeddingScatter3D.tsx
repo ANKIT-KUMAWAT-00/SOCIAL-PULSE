@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { TopicScatterPoint, TopicCluster } from "@/types";
 import { SceneShell } from "./SceneShell";
 import { ThumbsUp, Eye, EyeOff, BoxSelect, X, ListFilter } from "lucide-react";
+import { PostDetailModal } from "@/components/ui/PostDetailModal";
 
 interface EmbeddingScatter3DProps {
   points: TopicScatterPoint[];
@@ -246,6 +247,7 @@ export function EmbeddingScatter3D({
   const [lassoMode, setLassoMode] = useState(false);
   const [view2D, setView2D] = useState(false);
   const [lassoPath, setLassoPath] = useState<{ x: number; y: number }[]>([]);
+  const [activePostId, setActivePostId] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef<THREE.Camera | null>(null);
@@ -487,16 +489,18 @@ export function EmbeddingScatter3D({
           </div>
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {selectedPostsList.map((p) => (
-              <div
+              <button
                 key={p.id}
-                className="p-2.5 bg-raised/70 border border-hairline rounded text-xs space-y-1"
+                type="button"
+                onClick={() => setActivePostId(p.post_id)}
+                className="w-full text-left p-2.5 bg-raised/70 border border-hairline hover:border-ion/60 rounded text-xs space-y-1 transition-colors"
               >
                 <div className="flex items-center justify-between text-[10px] font-mono text-content-muted">
                   <span className="text-ion font-medium">@{p.user_id}</span>
-                  <span>{p.likes} LIKES</span>
+                  <span>{p.likes} LIKES · READ →</span>
                 </div>
                 <p className="text-content/90 line-clamp-2 leading-relaxed">"{p.text}"</p>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -530,6 +534,12 @@ export function EmbeddingScatter3D({
       <div className="absolute bottom-4 right-4 z-10 text-[9px] font-mono tracking-[0.2em] uppercase text-content-muted bg-surface/90 px-3 py-1.5 border border-hairline rounded pointer-events-none backdrop-blur-md">
         {lassoMode ? "DRAW LASSO LOOP TO SELECT POSTS" : "CLICK POINT TO SELECT // ORBIT & ZOOM"}
       </div>
+
+      <PostDetailModal
+        postId={activePostId}
+        onClose={() => setActivePostId(null)}
+        onSelectPost={(pid) => setActivePostId(pid)}
+      />
     </div>
   );
 }

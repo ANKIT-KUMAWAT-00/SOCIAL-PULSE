@@ -24,6 +24,7 @@ import { TiltCard } from "@/components/ui/TiltCard";
 import { CountUp } from "@/components/ui/CountUp";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
+import { PostDetailModal } from "@/components/ui/PostDetailModal";
 
 type ChartMode = "smoothed" | "windows" | "raw";
 type SortMode = "growth" | "score" | "volume" | "engagement";
@@ -75,6 +76,7 @@ export default function TrendingTopicsPage() {
   const [chartMode, setChartMode] = useState<ChartMode>("smoothed");
   const [sortMode, setSortMode] = useState<SortMode>("growth");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [activePostId, setActivePostId] = useState<string | null>(null);
 
   const detailRef = useRef<HTMLDivElement>(null);
 
@@ -832,13 +834,20 @@ export default function TrendingTopicsPage() {
                   {selectedTopic.top_posts && selectedTopic.top_posts.length > 0 ? (
                     <div className="space-y-3">
                       {selectedTopic.top_posts.map((post) => (
-                        <div
+                        <button
                           key={post.post_id}
-                          className="p-4 bg-raised/70 border border-hairline rounded-lg space-y-2"
+                          type="button"
+                          onClick={() => setActivePostId(post.post_id)}
+                          className="w-full text-left p-4 bg-raised/70 border border-hairline hover:border-ion/60 rounded-lg space-y-2 transition-colors group"
                         >
                           <div className="flex items-center justify-between font-mono text-[10px] text-content-muted">
                             <span className="text-ion font-semibold">@{post.author}</span>
-                            <span>{post.date}</span>
+                            <span className="flex items-center gap-2">
+                              <span>{post.date}</span>
+                              <span className="text-ion opacity-80 group-hover:opacity-100">
+                                READ FULL →
+                              </span>
+                            </span>
                           </div>
                           <p className="text-xs text-content leading-relaxed">"{post.text}"</p>
                           <div className="flex items-center gap-4 pt-1 border-t border-hairline font-mono text-[10px] text-content-muted tabular-nums">
@@ -852,7 +861,7 @@ export default function TrendingTopicsPage() {
                               <Share2 className="w-3 h-3 text-teal" /> {post.shares}
                             </span>
                           </div>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   ) : (
@@ -1022,6 +1031,13 @@ export default function TrendingTopicsPage() {
           );
         })}
       </div>
+
+      <PostDetailModal
+        postId={activePostId}
+        datasetId={selectedDatasetId}
+        onClose={() => setActivePostId(null)}
+        onSelectPost={(pid) => setActivePostId(pid)}
+      />
     </PageTransition>
   );
 }

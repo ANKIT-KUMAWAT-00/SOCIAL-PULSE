@@ -1,7 +1,10 @@
+import html as html_lib
+import re
 from collections import defaultdict, Counter
 from datetime import timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, Query
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -16,9 +19,11 @@ from app.schemas.analytics import (
     OverviewMetricsResponse,
     TrendingTopicsResponse,
     TrendingTopicItem,
-    TopicCommunityMatrixResponse
+    TopicCommunityMatrixResponse,
+    PostDetailResponse
 )
 from app.ml.cross_analyzer import cross_analyzer
+from app.utils.live_ingestion import _strip_html
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
@@ -364,4 +369,180 @@ def get_topic_community_matrix(
         communities=res["communities"],
         matrix=res["matrix"],
         insights=res["insights"]
+    )
+
+
+_META_DESC_RE = re.compile(
+    r'<meta[^>]+(?:name=["\']description["\']|property=["\']og:description["\'])[^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_META_DESC_REV_RE = re.compile(
+    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:name=["\']description["\']|property=["\']og:description["\'])',
+    re.IGNORECASE,
+)
+
+
+async def _fetch_article_meta_description(url: str) -> Optional[str]:
+    if not url or not url.startswith(("http://", "https://")):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=2.5, follow_redirects=True) as client:
+            resp = await client.get(url, headers={"User-Agent": "SocialPulse/1.0"})
+            if resp.status_code != 200 or "text/html" not in resp.headers.get("content-type", ""):
+                return None
+            head_chunk = resp.text[:32000]
+            m = _META_DESC_RE.search(head_chunk) or _META_DESC_REV_RE.search(head_chunk)
+            if m:
+                desc = html_lib.unescape(m.group(1)).strip()
+                return re.sub(r"\s+", " ", desc)
+    except Exception:
+        return None
+    return None
+
+
+@router.get("/post-detail", response_model=PostDetailResponse)
+async def get_post_detail(
+    post_id: str = Query(...),
+    dataset_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    if not dataset_id:
+        latest = db.query(Dataset).order_by(Dataset.id.desc()).first()
+        if not latest:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        dataset_id = latest.id
+
+    post = (
+        db.query(SocialPost)
+        .filter(SocialPost.dataset_id == dataset_id, SocialPost.post_id_str == post_id)
+        .first()
+    )
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+
+    user = (
+        db.query(SocialUser)
+        .filter(SocialUser.dataset_id == dataset_id, SocialUser.user_id_str == post.user_id_str)
+        .first()
+    )
+    topic = (
+        db.query(TopicCluster)
+        .filter(
+            TopicCluster.dataset_id == dataset_id,
+            TopicCluster.cluster_label_id == post.topic_cluster_id,
+        )
+        .first()
+        if post.topic_cluster_id is not None
+        else None
+    )
+    comm = (
+        db.query(Community)
+        .filter(
+            Community.dataset_id == dataset_id,
+            Community.community_label_id == user.community_id,
+        )
+        .first()
+        if user and user.community_id is not None
+        else None
+    )
+
+    related_q = (
+        db.query(SocialPost)
+        .filter(
+            SocialPost.dataset_id == dataset_id,
+            SocialPost.topic_cluster_id == post.topic_cluster_id,
+            SocialPost.post_id_str != post.post_id_str,
+        )
+        .order_by(SocialPost.likes.desc())
+        .limit(4)
+        .all()
+    )
+    related_posts = [
+        {
+            "post_id": rp.post_id_str,
+            "author": rp.user_id_str,
+            "text": rp.text,
+            "likes": rp.likes or 0,
+            "comments": rp.comments or 0,
+            "date": rp.timestamp.strftime("%b %d, %Y") if rp.timestamp else "N/A",
+        }
+        for rp in related_q
+    ]
+
+    item_type = "post"
+    story_title: Optional[str] = None
+    description: Optional[str] = None
+    source_url: Optional[str] = None
+    discussion_url: Optional[str] = None
+    replies = []
+
+    # Enrich live Hacker News stories/comments with full thread context & article description
+    if post.post_id_str.startswith("hn_"):
+        hn_id = post.post_id_str[3:]
+        discussion_url = f"https://news.ycombinator.com/item?id={hn_id}"
+        try:
+            async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+                r = await client.get(f"https://hn.algolia.com/api/v1/items/{hn_id}")
+                if r.status_code == 200:
+                    item = r.json()
+                    item_type = item.get("type") or ("story" if item.get("title") else "comment")
+                    source_url = item.get("url")
+                    story_title = item.get("title")
+                    raw_body = _strip_html(item.get("text"))
+
+                    if item_type == "comment" and item.get("story_id"):
+                        sr = await client.get(
+                            f"https://hn.algolia.com/api/v1/items/{item['story_id']}"
+                        )
+                        if sr.status_code == 200:
+                            s_item = sr.json()
+                            story_title = s_item.get("title") or story_title
+                            source_url = s_item.get("url") or source_url
+                            story_body = _strip_html(s_item.get("text"))
+                            if story_body:
+                                description = story_body
+
+                    if raw_body and item_type == "story":
+                        description = raw_body
+
+                    for child in (item.get("children") or [])[:5]:
+                        c_author = (child.get("author") or "").strip()
+                        c_txt = _strip_html(child.get("text"))
+                        if c_author and c_txt:
+                            replies.append({
+                                "id": str(child.get("id") or ""),
+                                "author": c_author,
+                                "text": c_txt[:500],
+                                "date": (child.get("created_at") or "")[:10],
+                            })
+        except Exception:
+            pass
+
+        if not description and source_url:
+            description = await _fetch_article_meta_description(source_url)
+
+    return PostDetailResponse(
+        post_id=post.post_id_str,
+        dataset_id=dataset_id,
+        author=post.user_id_str,
+        text=post.text,
+        timestamp=post.timestamp.strftime("%b %d, %Y · %H:%M UTC") if post.timestamp else None,
+        likes=post.likes or 0,
+        comments=post.comments or 0,
+        shares=post.shares or 0,
+        topic_cluster_id=post.topic_cluster_id,
+        topic_name=topic.name if topic else "General",
+        topic_color=topic.color if topic else "#4FA3E0",
+        topic_keywords=topic.top_keywords or [] if topic else [],
+        community_name=comm.name if comm else "Unassigned",
+        community_color=comm.color if comm else "#4DB6A0",
+        author_pagerank=round(user.pagerank or 0.0, 4) if user else 0.0,
+        author_followers=user.follower_count or 0 if user else 0,
+        item_type=item_type,
+        story_title=story_title,
+        description=description,
+        source_url=source_url,
+        discussion_url=discussion_url,
+        replies=replies,
+        related_posts=related_posts,
     )

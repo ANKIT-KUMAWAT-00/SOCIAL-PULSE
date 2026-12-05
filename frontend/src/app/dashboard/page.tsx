@@ -19,12 +19,14 @@ import { TiltCard } from "@/components/ui/TiltCard";
 import { CountUp } from "@/components/ui/CountUp";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
+import { PostDetailModal } from "@/components/ui/PostDetailModal";
 
 export default function OverviewPage() {
   const { selectedDatasetId } = useDataset();
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [activePostId, setActivePostId] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
     try {
@@ -344,22 +346,34 @@ export default function OverviewPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {metrics.recent_activity.map((post) => (
-              <div
+              <button
                 key={post.id}
-                className="p-4 bg-raised/70 border border-hairline hover:border-ion/40 transition-colors space-y-2 rounded-lg"
+                type="button"
+                onClick={() => setActivePostId(post.post_id)}
+                className="text-left p-4 bg-raised/70 border border-hairline hover:border-ion/60 transition-colors space-y-2 rounded-lg group"
               >
                 <div className="flex items-center justify-between text-[10px] font-mono tracking-wider text-content-muted">
                   <span className="text-ion font-medium">@{post.author}</span>
-                  <span>{post.likes} LIKES</span>
+                  <span className="flex items-center gap-2">
+                    <span>{post.likes} LIKES</span>
+                    <span className="text-ion opacity-75 group-hover:opacity-100">DETAILS →</span>
+                  </span>
                 </div>
                 <p className="text-xs text-content/90 line-clamp-2 leading-relaxed">
                   "{post.text}"
                 </p>
-              </div>
+              </button>
             ))}
           </div>
         </div>
       </AnimatedItem>
+
+      <PostDetailModal
+        postId={activePostId}
+        datasetId={selectedDatasetId}
+        onClose={() => setActivePostId(null)}
+        onSelectPost={(pid) => setActivePostId(pid)}
+      />
     </PageTransition>
   );
 }

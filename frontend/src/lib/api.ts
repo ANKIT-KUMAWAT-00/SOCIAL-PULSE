@@ -7,7 +7,8 @@ import {
   OverviewMetrics,
   TrendingTopicItem,
   TopicCommunityMatrixData,
-  MLExperiment
+  MLExperiment,
+  PostDetail
 } from "@/types";
 
 export const API_BASE =
@@ -122,6 +123,12 @@ export const api = {
   getTopicCommunityMatrix: (datasetId?: number) =>
     fetchJson<TopicCommunityMatrixData>(
       `/analytics/topic-community-matrix${datasetId ? `?dataset_id=${datasetId}` : ""}`
+    ),
+  getPostDetail: (postId: string, datasetId?: number) =>
+    fetchJson<PostDetail>(
+      `/analytics/post-detail?post_id=${encodeURIComponent(postId)}${
+        datasetId ? `&dataset_id=${datasetId}` : ""
+      }`
     ),
 
   // ML Experiments

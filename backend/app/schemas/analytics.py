@@ -54,3 +54,29 @@ class TopicCommunityMatrixResponse(BaseModel):
     communities: List[Dict[str, Any]] # [{id, name, color, member_count}]
     matrix: List[List[float]] # communities x topics normalized affinity matrix
     insights: List[str] # Key automatically inferred cross-sectional insights
+
+
+class PostDetailResponse(BaseModel):
+    post_id: str
+    dataset_id: int
+    author: str
+    text: str
+    timestamp: Optional[str] = None
+    likes: int = 0
+    comments: int = 0
+    shares: int = 0
+    topic_cluster_id: Optional[int] = None
+    topic_name: str = "General"
+    topic_color: str = "#4FA3E0"
+    topic_keywords: List[str] = []
+    community_name: str = "Unassigned"
+    community_color: str = "#4DB6A0"
+    author_pagerank: float = 0.0
+    author_followers: int = 0
+    item_type: str = "post"
+    story_title: Optional[str] = None
+    description: Optional[str] = None
+    source_url: Optional[str] = None
+    discussion_url: Optional[str] = None
+    replies: List[Dict[str, Any]] = []
+    related_posts: List[Dict[str, Any]] = []

@@ -8,6 +8,7 @@ import { useDataset } from "@/context/DatasetContext";
 import { TiltCard } from "@/components/ui/TiltCard";
 import { PageTransition, AnimatedItem } from "@/components/ui/PageTransition";
 import { LoadingState, OfflineState, EmptyState } from "@/components/ui/StatePanel";
+import { PostDetailModal } from "@/components/ui/PostDetailModal";
 
 export default function ClusterAnalysisPage() {
   const { selectedDatasetId } = useDataset();
@@ -20,6 +21,7 @@ export default function ClusterAnalysisPage() {
   const [clusterBId, setClusterBId] = useState<number | null>(null);
   const [outlierSearch, setOutlierSearch] = useState("");
   const [hoveredUser, setHoveredUser] = useState<string | null>(null);
+  const [activePostId, setActivePostId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -454,16 +456,18 @@ export default function ClusterAnalysisPage() {
           {outlierPoints.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto pr-1">
               {outlierPoints.slice(0, 20).map((pt) => (
-                <div
+                <button
                   key={pt.id}
-                  className="p-3.5 bg-raised/70 border border-hairline rounded-lg text-xs space-y-2"
+                  type="button"
+                  onClick={() => setActivePostId(pt.post_id)}
+                  className="text-left p-3.5 bg-raised/70 border border-hairline hover:border-ion/60 rounded-lg text-xs space-y-2 transition-colors"
                 >
                   <div className="flex items-center justify-between font-mono text-[10px] text-content-muted">
                     <span className="text-rose">@{pt.user_id} // LABEL -1</span>
                     <span>{pt.likes} LIKES</span>
                   </div>
                   <p className="text-content/90 leading-relaxed">"{pt.text}"</p>
-                </div>
+                </button>
               ))}
             </div>
           ) : (
@@ -473,6 +477,13 @@ export default function ClusterAnalysisPage() {
           )}
         </div>
       </AnimatedItem>
+
+      <PostDetailModal
+        postId={activePostId}
+        datasetId={selectedDatasetId}
+        onClose={() => setActivePostId(null)}
+        onSelectPost={(pid) => setActivePostId(pid)}
+      />
     </PageTransition>
   );
 }

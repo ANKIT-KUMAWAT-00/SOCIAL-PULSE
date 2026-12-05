@@ -198,3 +198,22 @@ def test_trending_topics_detailed_metrics():
     assert first["engagement_score"] >= 0
     assert len(first["top_posts"]) > 0
     assert len(first["top_communities"]) > 0
+
+
+def test_post_detail_endpoint():
+    """Verify /api/analytics/post-detail returns full post context, topic, community, and related posts."""
+    ov_res = client.get("/api/analytics/overview?dataset_id=1")
+    assert ov_res.status_code == 200
+    recent = ov_res.json()["recent_activity"]
+    assert len(recent) > 0
+    sample_pid = recent[0]["post_id"]
+
+    detail_res = client.get(f"/api/analytics/post-detail?post_id={sample_pid}&dataset_id=1")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["post_id"] == sample_pid
+    assert len(detail["text"]) > 0
+    assert "topic_name" in detail
+    assert "community_name" in detail
+
+    assert client.get("/api/analytics/post-detail?post_id=nonexistent_999&dataset_id=1").status_code == 404
